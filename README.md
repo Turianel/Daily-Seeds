@@ -1,6 +1,6 @@
 # Daily Seeds
 
-A BepInEx mod for **Casualties: Unknown**: everyone plays the same world and competes on a shared online leaderboard.
+A BepInEx mod for **Casualties: Unknown**: Gives players to run the same world and competes on a shared online leaderboard.
 
 - **Daily**: a new world every day (UTC). One attempt per difficulty.
 - **Weekly**: a new world every Monday (UTC). Unlimited attempts; your best run counts.
@@ -23,7 +23,7 @@ You need the Steam version of the game, because the leaderboard signs you in wit
 
 ## How to play
 
-1. On the main menu, click the **Daily Seeds** sign on the rock.
+1. On the main menu, click the **Daily Seeds** on main screen.
 2. Pick **Daily** or **Weekly**, then a difficulty, then press **Next**.
 3. Choose a character and press **Start**.
 
@@ -36,7 +36,7 @@ You can continue a seeded run with the normal save and exit at the end of a laye
 | | Points |
 |---|---|
 | Depth on the way down (layers 1 to 10) | +10 per metre |
-| Finishing layer 10 and starting the climb back up | +20000 |
+| Finishing layer 10 | +20000 |
 | Reaching an ending (the credits) | +2000 |
 | In-game time | −1 per second |
 
@@ -53,6 +53,7 @@ Every result lands on exactly one board. The board is chosen in four steps:
    - *Prepared*: loadout mods that change your starting gear (Casualties: Prepared, Starter Kits).
    - *Modded*: any other gameplay mod, even together with a loadout mod. Mods the server does not know yet count as Modded until they are reviewed.
 4. **Difficulty.**
+Note: if you think that some mods can be count as Vanilla-like, you can ask me for add it into Vanilla list.
 
 Daily attempts are counted separately for solo and multiplayer.
 
@@ -97,7 +98,7 @@ Nothing else is collected.
 | CUCoreLib | Fine (Vanilla) |
 | Safe Spawn Fix | Fine (Vanilla) |
 | Casualties: Prepared, Starter Kits | Prepared boards |
-| QoL Unknown | **Not compatible yet.** It replaces the world seed, so seeded runs cannot start while it is installed. A fix is being discussed with its author. |
+| QoL Unknown | **Not compatible yet.** It replaces the world seed, so seeded runs cannot start while it is installed. Hope to fix this asap |
 | Other gameplay mods | Modded boards |
 
 ### For mod authors
@@ -134,6 +135,7 @@ Server: see [`server/README.md`](server/README.md).
 - [ ] **Prepared rules**: shared loadout rules per period for loadout mods ([`LOADOUT_CONTRACT.md`](LOADOUT_CONTRACT.md), after 1.0).
 - [ ] **Publishing**: Thunderstore and Nexus Mods packages.
 - [ ] **1.0 release.**
+- [ ] **further updates and events**
 
 ## License
 
