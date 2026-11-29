@@ -1,0 +1,140 @@
+# Daily Seeds
+
+A BepInEx mod for **Casualties: Unknown**: everyone plays the same world and competes on a shared online leaderboard.
+
+- **Daily**: a new world every day (UTC). One attempt per difficulty.
+- **Weekly**: a new world every Monday (UTC). Unlimited attempts; your best run counts.
+
+Each difficulty preset (Tough, Relaxed, Paradise, Desolate, Unchipped, Endless) has its own world and its own leaderboard.
+
+Public leaderboard: <https://dailyseeds.dailyseeds-server.workers.dev/leaderboard>
+
+> **Status: 0.1.0, early test build.** Expect bugs, and leaderboards may be reset while testing. Please report problems in [Issues](../../issues) and attach `BepInEx/LogOutput.log`.
+
+## Installation
+
+1. Install [BepInEx 5](https://github.com/BepInEx/BepInEx/releases) (x64, Mono) in the game folder.
+2. Download `DailySeeds-<version>.zip` from [Releases](../../releases).
+3. Extract it into `Casualties Unknown/BepInEx/plugins/`, so you get `BepInEx/plugins/DailySeeds/DailySeeds.dll`.
+
+You need the Steam version of the game, because the leaderboard signs you in with Steam. Without a connection you can still play offline, but those runs are not ranked.
+
+**Optional:** [Casualties: Together](https://thunderstore.io/c/casualties-unknown/) for multiplayer seeded runs. Only the host needs Daily Seeds.
+
+## How to play
+
+1. On the main menu, click the **Daily Seeds** sign on the rock.
+2. Pick **Daily** or **Weekly**, then a difficulty, then press **Next**.
+3. Choose a character and press **Start**.
+
+The right side of the screen shows the leaderboard for your selection. **? How it works** opens the in-game guide.
+
+You can continue a seeded run with the normal save and exit at the end of a layer. Continue before the period ends and keep the same mods.
+
+## Score
+
+| | Points |
+|---|---|
+| Depth on the way down (layers 1 to 10) | +10 per metre |
+| Finishing layer 10 and starting the climb back up | +20000 |
+| Reaching an ending (the credits) | +2000 |
+| In-game time | −1 per second |
+
+The game's own time skip is allowed: time is measured in game time, not real time. Equal scores go to whoever finished first.
+
+## Leaderboards
+
+Every result lands on exactly one board. The board is chosen in four steps:
+
+1. **Solo or Multiplayer.** Runs played in a Casualties: Together session have their own boards.
+2. **Daily or Weekly.**
+3. **Vanilla, Prepared or Modded.**
+   - *Vanilla*: no mods that change the game. Libraries and approved fixes are fine.
+   - *Prepared*: loadout mods that change your starting gear (Casualties: Prepared, Starter Kits).
+   - *Modded*: any other gameplay mod, even together with a loadout mod. Mods the server does not know yet count as Modded until they are reviewed.
+4. **Difficulty.**
+
+Daily attempts are counted separately for solo and multiplayer.
+
+A run is **not ranked** in any of these cases:
+
+- cheats or console commands that disable achievements were used;
+- the run settings differ from the chosen preset;
+- an older save was loaded;
+- mods or game files changed during the run.
+
+## How it works
+
+The game has no seeds of its own. Daily Seeds makes world generation deterministic:
+
+- **Generation.** Each layer is generated from a seed. That seed comes from the run seed and the layer position.
+- **Spawned objects.** Objects that roll their contents on spawn (corpses, loot and so on) use the same per-layer seed.
+- **Run seed.** The server hands out the run seed for each period and difficulty.
+
+After every layer, the mod sends a fingerprint of the generated world to the server. The server uses it to check that all players really got the same world.
+
+When a game update changes world generation, the server notices from those fingerprints. It closes the running leaderboards and starts new ones. Updates that do not touch generation change nothing.
+
+The server is a Cloudflare Worker with a D1 database (see [`server/`](server/)). Design notes are in [`DESIGN.md`](DESIGN.md).
+
+### Data sent to the server
+
+- **Your SteamID**, only to confirm you own the game. It is never shown.
+- **Your Steam name and avatar**, shown on the leaderboard.
+- **Run data**:
+  - the list of installed mods (name, version, file hash);
+  - the game version;
+  - the run statistics;
+  - a fingerprint of each generated layer.
+
+Nothing else is collected.
+
+## Compatibility
+
+| Mod | Status |
+|---|---|
+| Casualties: Together | Supported (multiplayer boards) |
+| CUCoreLib | Fine (Vanilla) |
+| Safe Spawn Fix | Fine (Vanilla) |
+| Casualties: Prepared, Starter Kits | Prepared boards |
+| QoL Unknown | **Not compatible yet.** It replaces the world seed, so seeded runs cannot start while it is installed. A fix is being discussed with its author. |
+| Other gameplay mods | Modded boards |
+
+### For mod authors
+
+If your mod changes world generation or seeds `UnityEngine.Random` on its own, please leave generation alone while a seeded run is active. Daily Seeds (plugin GUID `dailyseeds.cu`) exposes:
+
+```csharp
+DailySeeds.DailySeedsApi.SeededRunActive // bool: a seeded run is armed or being played
+DailySeeds.DailySeedsApi.RunSeed         // string (hex) or null
+```
+
+The flag is already true inside a `PreRunScript.StartRun` prefix. It stays true through the Casualties: Together lobby and the whole run. You can read it by reflection, so no hard dependency is needed.
+
+## Building from source
+
+Requirements: .NET SDK and the game installed. The game folder is detected automatically from the usual Steam locations; otherwise set `ManualBaseGamePath` in [`DailySeeds/vars.targets`](DailySeeds/vars.targets).
+
+```
+dotnet build DailySeeds                           # Debug, copied into BepInEx/plugins/DailySeeds
+python release/release.py 0.1.0 --dry-run         # Release zip in release/out/
+```
+
+Server: see [`server/README.md`](server/README.md).
+
+## TODO
+
+- [ ] **QoL Unknown compatibility**: waiting for QoL to skip its own seeding during seeded runs. Then QoL counts as Vanilla.
+- [ ] **Menu art**: a proper sprite for the seeded-runs sign (`assets/menu_button.png`) and a mod icon.
+- [ ] **More testing**:
+  - multiplayer runs;
+  - continuing saved runs;
+  - result delivery after connection loss;
+  - game-update handling.
+- [ ] **Prepared rules**: shared loadout rules per period for loadout mods ([`LOADOUT_CONTRACT.md`](LOADOUT_CONTRACT.md), after 1.0).
+- [ ] **Publishing**: Thunderstore and Nexus Mods packages.
+- [ ] **1.0 release.**
+
+## License
+
+[MIT](LICENSE): free to use, modify and share, as long as the copyright notice (Turianel Black) is kept.

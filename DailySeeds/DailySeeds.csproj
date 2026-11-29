@@ -1,0 +1,65 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <AssemblyName>$(ProjectName)</AssemblyName>
+    <RootNamespace>DailySeeds</RootNamespace>
+    <Product>Daily and weekly seeded runs with a shared leaderboard</Product>
+    <Version>0.1.0</Version>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <RestoreAdditionalProjectSources>
+      https://api.nuget.org/v3/index.json;
+      https://nuget.bepinex.dev/v3/index.json;
+      https://nuget.samboy.dev/v3/index.json
+    </RestoreAdditionalProjectSources>
+  </PropertyGroup>
+
+  <Import Project="vars.targets" />
+
+  <ItemGroup>
+    <PackageReference Include="BepInEx.Analyzers" Version="1.*" PrivateAssets="all" />
+    <PackageReference Include="BepInEx.Core" Version="5.*" />
+    <PackageReference Include="BepInEx.AssemblyPublicizer.MSBuild" Version="0.4.2" PrivateAssets="all" />
+    <PackageReference Include="UnityEngine.Modules" Version="2022.3.62" IncludeAssets="compile" />
+    <PackageReference Include="Lib.Harmony" Version="2.4.2" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.2" PrivateAssets="all" />
+
+    <Reference Include="Assembly-CSharp" Publicize="true">
+      <HintPath>$(GameAssembliesDir)/Assembly-CSharp.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <!-- The game's own copy (13.0.2): compiling against a newer package can bind to overloads it lacks. -->
+    <Reference Include="Newtonsoft.Json">
+      <HintPath>$(GameAssembliesDir)/Newtonsoft.Json.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.UI">
+      <HintPath>$(GameAssembliesDir)/UnityEngine.UI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Unity.TextMeshPro">
+      <HintPath>$(GameAssembliesDir)/Unity.TextMeshPro.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="com.rlabrecque.steamworks.net">
+      <HintPath>$(GameAssembliesDir)/com.rlabrecque.steamworks.net.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <Target Name="CopyToPlugins" AfterTargets="AfterBuild" Condition="'$(BepInExDir)' != '' and '$(DeployToGame)' != 'false'">
+    <MakeDir Directories="$(BepInExDir)/plugins/$(ProjectName)" />
+    <Copy SourceFiles="$(OutDir)$(ProjectName).dll;$(OutDir)$(ProjectName).pdb"
+          DestinationFolder="$(BepInExDir)/plugins/$(ProjectName)" />
+    <ItemGroup>
+      <MenuArt Include="assets/*.png" />
+    </ItemGroup>
+    <Copy SourceFiles="@(MenuArt)" DestinationFolder="$(BepInExDir)/plugins/$(ProjectName)/assets" Condition="'@(MenuArt)' != ''" />
+  </Target>
+
+  <Target Name="ValidatePaths" BeforeTargets="ResolveReferences">
+    <Error Condition="!Exists('$(GameAssembliesDir)/Assembly-CSharp.dll')"
+           Text="Could not find Assembly-CSharp.dll. Set ManualBaseGamePath in vars.targets." />
+  </Target>
+</Project>

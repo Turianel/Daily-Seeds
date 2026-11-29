@@ -1,0 +1,47 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { fnv1a64, layerSeed, splitMix64, toHex } from "../src/seedmath.ts";
+import { periodAt, periodById } from "../src/periods.ts";
+import { categorise, score } from "../src/score.ts";
+
+// Values taken from a real client log (BepInEx/LogOutput.log).
+test("seed math matches the C# client", () => {
+  assert.equal(toHex(splitMix64(fnv1a64("dailyseeds-dev|W-2026-W48|relaxed"))), "4d8afbe71efe18d2");
+  assert.equal(layerSeed("4d8afbe71efe18d2", 0, 0, 0, false), "a0c443c427dc695c");
+  assert.equal(layerSeed("2733ec7355e41d79", 0, 0, 0, false), "b6e0501c4ca4548a");
+});
+
+test("periods match the client ids", () => {
+  const t = Date.UTC(2026, 10, 28, 17, 0); // 2026-11-28, a Saturday
+  assert.equal(periodAt("Daily", t).id, "D-2026-11-28");
+  assert.equal(periodAt("Weekly", t).id, "W-2026-W48");
+  assert.equal(periodAt("Weekly", Date.UTC(2027, 0, 1)).id, "W-2026-W53"); // ISO year boundary
+  assert.equal(periodAt("Weekly", Date.UTC(2026, 0, 1)).id, "W-2026-W01");
+  for (const id of ["D-2026-11-28", "W-2026-W48", "W-2026-W53", "W-2026-W01"]) assert.equal(periodById(id)?.id, id);
+  assert.equal(periodById("D-2026-02-30"), null);
+});
+
+test("score formula", () => {
+  // 10 per metre, minus 1 per second.
+  assert.equal(score({ maxDepth: 291.7, deepestBiome: 3, outcome: "Death", gameTime: 382 }), 2910 - 382);
+  // Descent finished (+20000) and credits (+2000).
+  assert.equal(score({ maxDepth: 3000, deepestBiome: 11, outcome: "EndingEscape", gameTime: 7200 }), 30000 + 20000 + 2000 - 7200);
+  // Entered the ascent but died there: no credits.
+  assert.equal(score({ maxDepth: 3000, deepestBiome: 10, outcome: "Death", gameTime: 7000 }), 30000 + 20000 - 7000);
+  assert.equal(score({ maxDepth: 5, deepestBiome: 0, outcome: "Death", gameTime: 900 }), 0);
+});
+
+test("categories from the registry", () => {
+  const reg = new Map<string, any>([["net.cucorelib", "vanilla"], ["com.casprepared.loadout", "prepared"], ["x.bad", "banned"]]);
+  assert.deepEqual(categorise([{ guid: "net.cucorelib" }], false, reg).category, "vanilla");
+  assert.deepEqual(categorise([{ guid: "unknown.mod" }], false, reg).category, "modded");
+  assert.equal(categorise([{ guid: "com.casprepared.loadout" }], false, reg).category, "prepared");
+  // Modded wins over Prepared.
+  assert.equal(categorise([{ guid: "com.casprepared.loadout" }, { guid: "unknown.mod" }], false, reg).category, "modded");
+  // Multiplayer is not a category.
+  assert.equal(categorise([], true, reg).category, "vanilla");
+  assert.deepEqual(categorise([{ guid: "x.bad" }], false, reg).bannedMods, ["x.bad"]);
+  assert.equal(categorise([{ guid: "x.bad" }], false, reg).category, "modded");
+  // A gameplay option of an allowed mod means Modded.
+  assert.equal(categorise([{ guid: "net.cucorelib" }], false, reg, ["qol.game.disableradline"]).category, "modded");
+});

@@ -1,0 +1,5 @@
+# Copy to .dev.vars for `npm run dev` (local only, never deployed).
+AUTH_MODE=trust
+SEED_SECRET=local-dev-seed-secret
+ADMIN_TOKEN=local-dev-admin-token
+STEAM_WEB_API_KEY=

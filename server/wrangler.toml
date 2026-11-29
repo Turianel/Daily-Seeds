@@ -1,0 +1,27 @@
+name = "dailyseeds"
+main = "src/index.ts"
+compatibility_date = "2025-10-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "dailyseeds"
+# Replace with the id printed by `npx wrangler d1 create dailyseeds` before the first deploy.
+database_id = "534cf925-d698-40d4-9f5f-a691500394f0"
+migrations_dir = "migrations"
+
+[vars]
+STEAM_APP_ID = "4576490"
+# "steam": every run start needs a valid Steam Web API ticket.
+# "trust": the SteamID in the request is accepted and the run is marked unverified (local testing only).
+AUTH_MODE = "steam"
+# Hours after a period ends during which runs started in it may still finish.
+LATE_GRACE_HOURS = "6"
+
+# Finalises runs left open after their period (and the grace time) as Abandoned.
+[triggers]
+crons = ["17 * * * *"]
+
+# Secrets, set with `npx wrangler secret put <NAME>` (never commit them):
+#   STEAM_WEB_API_KEY  Steam Web API key
+#   SEED_SECRET        random string; seeds are derived from it
+#   ADMIN_TOKEN        random string; bearer token of the admin API and /admin page

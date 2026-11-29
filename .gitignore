@@ -1,0 +1,13 @@
+# .NET
+bin/
+obj/
+*.user
+.vs/
+
+# Server (Cloudflare Worker)
+server/node_modules/
+server/.wrangler/
+server/.dev.vars
+
+# Release output
+release/out/

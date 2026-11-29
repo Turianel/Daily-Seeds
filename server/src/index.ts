@@ -1,0 +1,627 @@
+// Daily Seeds leaderboard Worker (Cloudflare Workers + D1).
+// The client reports facts (checkpoints, final record); seeds, categories and scores are decided here.
+
+import { DIFFICULTIES, isDifficulty, Mode, Period, periodAt, periodById } from "./periods.ts";
+import { layerSeed, runSeed } from "./seedmath.ts";
+import { categorise, ModCategory, Outcome, OUTCOMES, PluginInfo, score } from "./score.ts";
+import { authenticateTicket, playerSummary } from "./steam.ts";
+import { ADMIN_PAGE } from "./admin_page.ts";
+import { LEADERBOARD_PAGE } from "./leaderboard_page.ts";
+import { checkEvidence, currentGeneration, decide, resolveBuild, versionAtLeast } from "./builds.ts";
+
+export interface Env {
+  DB: D1Database;
+  STEAM_APP_ID: string;
+  AUTH_MODE: string;
+  LATE_GRACE_HOURS: string;
+  STEAM_WEB_API_KEY?: string;
+  SEED_SECRET?: string;
+  ADMIN_TOKEN?: string;
+}
+
+const MAX_BODY = 512 * 1024;
+const MAX_STARTS_PER_HOUR = 20;
+const PROFILE_TTL = 24 * 3600_000;
+/** Fastest legitimate game speed: x5 / x20 time skip, x25 while unconscious (PlayerCamera.SetTimeScale).
+ *  The console `timescale` command is a cheat and is caught by the client's cheat flag. */
+const MAX_TIME_SCALE = 25;
+
+class HttpError extends Error {
+  constructor(public status: number, public code: string, message?: string) {
+    super(message ?? code);
+  }
+}
+
+const json = (data: unknown, status = 200) =>
+  new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8" } });
+
+export default {
+  async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    try {
+      return await route(req, env, ctx);
+    } catch (e) {
+      if (e instanceof HttpError) return json({ error: e.code, message: e.message }, e.status);
+      console.error(e);
+      return json({ error: "internal" }, 500);
+    }
+  },
+
+  async scheduled(_event: ScheduledController, env: Env): Promise<void> {
+    await finaliseExpired(env, Date.now());
+  },
+};
+
+async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const url = new URL(req.url);
+  const path = url.pathname.replace(/\/+$/, "") || "/";
+  const method = req.method;
+  let m: RegExpExecArray | null;
+
+  if (method === "GET" && path === "/v1/periods") return periods();
+  if (method === "GET" && path === "/v1/periods/history") return periodHistory(env);
+  if (method === "GET" && (path === "/" || path === "/leaderboard"))
+    return new Response(LEADERBOARD_PAGE, { headers: { "content-type": "text/html; charset=utf-8" } });
+  if (method === "GET" && path === "/v1/leaderboard") return leaderboard(env, url);
+  if (method === "POST" && path === "/v1/runs/start") return startRun(env, ctx, await body(req));
+  if (method === "POST" && (m = /^\/v1\/runs\/([0-9a-f]{32})\/(layer|finish|cancel)$/.exec(path))) {
+    const data = await body(req);
+    const run = await runForToken(env, m[1], data.token);
+    if (m[2] === "layer") return postLayer(env, run, data);
+    if (m[2] === "finish") return finishRun(env, run, data);
+    return cancelRun(env, run);
+  }
+
+  if (path === "/admin" && method === "GET") return new Response(ADMIN_PAGE, { headers: { "content-type": "text/html; charset=utf-8" } });
+  if (path.startsWith("/v1/admin/")) {
+    requireAdmin(env, req);
+    return admin(env, req, path.slice("/v1/admin".length), url);
+  }
+  throw new HttpError(404, "not_found");
+}
+
+// ---------------------------------------------------------------- helpers
+
+async function body(req: Request): Promise<any> {
+  const len = Number(req.headers.get("content-length") ?? "0");
+  if (len > MAX_BODY) throw new HttpError(413, "too_large");
+  const text = await req.text();
+  if (text.length > MAX_BODY) throw new HttpError(413, "too_large");
+  try {
+    const v = JSON.parse(text || "{}");
+    if (typeof v !== "object" || v === null) throw new Error();
+    return v;
+  } catch {
+    throw new HttpError(400, "bad_json");
+  }
+}
+
+async function sha256Hex(s: string): Promise<string> {
+  const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
+  return [...d].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function randomHex(bytes: number): string {
+  const a = crypto.getRandomValues(new Uint8Array(bytes));
+  return [...a].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+const graceMs = (env: Env) => Math.max(0, Number(env.LATE_GRACE_HOURS) || 0) * 3600_000;
+const num = (v: unknown, def = 0) => (typeof v === "number" && Number.isFinite(v) ? v : def);
+const str = (v: unknown, max = 200) => (typeof v === "string" ? v.slice(0, max) : null);
+const options = (v: unknown): string[] =>
+  Array.isArray(v) ? v.filter((x) => typeof x === "string").map((x: string) => x.slice(0, 80)).slice(0, 50) : [];
+const hex16 = (v: unknown) => (typeof v === "string" && /^[0-9a-f]{1,64}$/i.test(v) ? v.toLowerCase() : null);
+
+function plugins(v: unknown): PluginInfo[] {
+  if (!Array.isArray(v)) return [];
+  return v
+    .slice(0, 300)
+    .filter((p) => p && typeof p.Guid === "string")
+    .map((p) => ({ guid: p.Guid.slice(0, 200), name: str(p.Name) ?? undefined, version: str(p.Version, 50) ?? undefined, sha256: str(p.Sha256, 64) ?? undefined }));
+}
+
+async function registry(env: Env): Promise<Map<string, ModCategory>> {
+  const rows = await env.DB.prepare("SELECT guid, category FROM mods").all<{ guid: string; category: ModCategory }>();
+  return new Map(rows.results.map((r) => [r.guid, r.category]));
+}
+
+// ---------------------------------------------------------------- public
+
+function periods(): Response {
+  const now = Date.now();
+  const p = (x: Period) => ({ id: x.id, start: x.start, end: x.end });
+  return json({ now, daily: p(periodAt("Daily", now)), weekly: p(periodAt("Weekly", now)), difficulties: DIFFICULTIES });
+}
+
+async function startRun(env: Env, ctx: ExecutionContext, data: any): Promise<Response> {
+  const mode = data.mode as Mode;
+  if (mode !== "Daily" && mode !== "Weekly") throw new HttpError(400, "bad_mode");
+  if (!isDifficulty(data.difficulty)) throw new HttpError(400, "bad_difficulty");
+  if (!env.SEED_SECRET) throw new HttpError(503, "not_configured", "SEED_SECRET is not set");
+  const minMod = (await getSetting(env, "min_mod_version")) ?? "";
+  if (!versionAtLeast(str(data.modVersion, 30), minMod)) throw new HttpError(426, "outdated_mod", `Update Daily Seeds to ${minMod} or newer to play ranked.`);
+  const gameHash = typeof data.gameHash === "string" && /^[0-9a-f]{64}$/.test(data.gameHash) ? data.gameHash : null;
+  if (!gameHash) throw new HttpError(426, "outdated_mod", "The game build could not be identified. Update Daily Seeds to play ranked.");
+  const determinism = Math.trunc(num(data.determinism, 1));
+
+  // Identity.
+  let steamId: string;
+  let verified: boolean;
+  if (env.AUTH_MODE === "trust") {
+    steamId = str(data.steamId, 20) ?? "";
+    if (!/^\d{17}$/.test(steamId)) throw new HttpError(400, "bad_steam_id");
+    verified = false;
+  } else {
+    const r = await authenticateTicket(env.STEAM_WEB_API_KEY ?? "", env.STEAM_APP_ID, String(data.ticket ?? ""));
+    if (!r.ok) throw new HttpError(401, "auth_failed", r.error);
+    steamId = r.steamId;
+    verified = true;
+  }
+
+  const now = Date.now();
+  const player = await env.DB.prepare("SELECT banned, profile_at FROM players WHERE steam_id = ?").bind(steamId).first<{ banned: number; profile_at: number | null }>();
+  if (player?.banned) throw new HttpError(403, "banned");
+  if (!player) await env.DB.prepare("INSERT INTO players (steam_id, created_at) VALUES (?, ?)").bind(steamId, now).run();
+  if (!player?.profile_at || now - player.profile_at > PROFILE_TTL) ctx.waitUntil(refreshProfile(env, steamId));
+
+  const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM runs WHERE steam_id = ? AND started_at > ?").bind(steamId, now - 3600_000).first<{ n: number }>();
+  if ((recent?.n ?? 0) >= MAX_STARTS_PER_HOUR) throw new HttpError(429, "too_many_starts");
+
+  const build = await resolveBuild(env.DB, gameHash, determinism, str(data.gameVersion, 40), now);
+  if (!build.ok) throw new HttpError(409, build.code, build.message);
+  const generation = build.generation;
+
+  const period = periodAt(mode, now);
+  const difficulty = data.difficulty as string;
+  if (mode === "Daily") {
+    const used = await env.DB.prepare(
+      "SELECT id FROM runs WHERE steam_id = ? AND period_id = ? AND difficulty = ? AND generation = ? AND multiplayer = ? AND mode = 'Daily' AND status <> 'cancelled'"
+    ).bind(steamId, period.id, difficulty, generation, data.multiplayer ? 1 : 0).first();
+    if (used) throw new HttpError(409, "attempt_used", "Today's attempt on this difficulty is used");
+  }
+
+  // A new generation gets new seeds, so nothing scouted on the old game version carries over.
+  const seed = await runSeed(env.SEED_SECRET, generation > 1 ? `${period.id}#g${generation}` : period.id, difficulty);
+  const startPlugins = plugins(data.plugins);
+  const startCategory = categorise(startPlugins, !!data.multiplayer, await registry(env), options(data.moddedOptions));
+  const id = randomHex(16);
+  const token = randomHex(24);
+  try {
+    await env.DB.prepare(
+      `INSERT INTO runs (id, token_hash, steam_id, verified, mode, period_id, difficulty, seed, status, started_at, mod_version, multiplayer, plugins, character,
+                         category, subcategory, build_key, game_version, generation)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'started', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(id, await sha256Hex(token), steamId, verified ? 1 : 0, mode, period.id, difficulty, seed, now,
+      str(data.modVersion, 30), data.multiplayer ? 1 : 0, JSON.stringify(startPlugins), Math.trunc(num(data.character)),
+      startCategory.category, startCategory.subcategory, build.build.build_key, str(data.gameVersion, 40), generation).run();
+  } catch (e) {
+    if (String(e).includes("UNIQUE")) throw new HttpError(409, "attempt_used");
+    throw e;
+  }
+  return json({ runId: id, token, seed, periodId: period.id, periodEnd: period.end, verified, generation, buildPending: build.build.status === "pending" });
+}
+
+async function refreshProfile(env: Env, steamId: string): Promise<void> {
+  const p = await playerSummary(env.STEAM_WEB_API_KEY ?? "", steamId);
+  if (!p) return;
+  await env.DB.prepare("UPDATE players SET persona = ?, avatar = ?, profile_at = ? WHERE steam_id = ?").bind(p.persona, p.avatar, Date.now(), steamId).run();
+}
+
+interface RunRow {
+  id: string;
+  steam_id: string;
+  verified: number;
+  mode: Mode;
+  period_id: string;
+  difficulty: string;
+  seed: string;
+  status: string;
+  started_at: number;
+  multiplayer: number;
+  plugins: string;
+  unranked_reasons: string;
+  build_key: string | null;
+  generation: number;
+}
+
+async function runForToken(env: Env, id: string, token: unknown): Promise<RunRow> {
+  if (typeof token !== "string") throw new HttpError(401, "no_token");
+  const run = await env.DB.prepare("SELECT * FROM runs WHERE id = ?").bind(id).first<RunRow & { token_hash: string }>();
+  if (!run || run.token_hash !== (await sha256Hex(token))) throw new HttpError(404, "run_not_found");
+  return run;
+}
+
+function deadline(env: Env, run: RunRow): number {
+  return (periodById(run.period_id)?.end ?? 0) + graceMs(env);
+}
+
+function requireOpen(env: Env, run: RunRow) {
+  if (run.status !== "started" && run.status !== "active") throw new HttpError(409, "run_closed", `run is ${run.status}`);
+  if (Date.now() > deadline(env, run)) throw new HttpError(409, "period_over");
+}
+
+async function addReason(env: Env, run: RunRow, reason: string) {
+  const reasons: string[] = JSON.parse(run.unranked_reasons || "[]");
+  if (reasons.includes(reason)) return;
+  reasons.push(reason);
+  run.unranked_reasons = JSON.stringify(reasons);
+  await env.DB.prepare("UPDATE runs SET unranked_reasons = ? WHERE id = ?").bind(run.unranked_reasons, run.id).run();
+}
+
+async function postLayer(env: Env, run: RunRow, d: any): Promise<Response> {
+  requireOpen(env, run);
+  const idx = Math.trunc(num(d.idx, -1));
+  if (idx < 0 || idx > 500) throw new HttpError(400, "bad_idx");
+  const seed = hex16(d.layerSeed);
+  if (!seed) throw new HttpError(400, "bad_layer_seed");
+
+  const next = (await env.DB.prepare("SELECT COUNT(*) AS n FROM layers WHERE run_id = ?").bind(run.id).first<{ n: number }>())?.n ?? 0;
+  if (idx < next) {
+    // The same layer again: an older save of this run was loaded.
+    await addReason(env, run, "layer_replayed");
+    return json({ ok: true, replayed: true });
+  }
+
+  await env.DB.prepare(
+    `INSERT INTO layers (run_id, idx, biome_depth, total_traveled, endless_loops, layer_seed, blocks, entities, entity_names, fluid, game_time, max_depth, received_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(run.id, idx, Math.trunc(num(d.biomeDepth)), Math.trunc(num(d.totalTraveled)), Math.trunc(num(d.endlessLoops)), seed,
+    hex16(d.blocks), hex16(d.entities), hex16(d.entityNames), hex16(d.fluid), num(d.gameTime), num(d.maxDepth), Date.now()).run();
+  if (run.status === "started") await env.DB.prepare("UPDATE runs SET status = 'active' WHERE id = ?").bind(run.id).run();
+  if (run.build_key) {
+    const verdict = await checkEvidence(env.DB, run.build_key, seed, hex16(d.blocks), Date.now());
+    if (verdict) console.log(`build ${run.build_key.slice(0, 12)} decided: ${verdict}`);
+  }
+  return json({ ok: true });
+}
+
+async function cancelRun(env: Env, run: RunRow): Promise<Response> {
+  // Only before the first layer exists: e.g. the multiplayer lobby was closed. Gives the Daily attempt back.
+  if (run.status !== "started") throw new HttpError(409, "cannot_cancel", "the run has already begun");
+  await env.DB.prepare("UPDATE runs SET status = 'cancelled', finished_at = ? WHERE id = ?").bind(Date.now(), run.id).run();
+  return json({ ok: true });
+}
+
+interface LayerRow {
+  idx: number;
+  biome_depth: number;
+  total_traveled: number;
+  endless_loops: number;
+  layer_seed: string;
+  blocks: string | null;
+  game_time: number;
+  max_depth: number;
+  received_at: number;
+}
+
+async function finishRun(env: Env, run: RunRow, d: any): Promise<Response> {
+  requireOpen(env, run);
+  const rec = d.record ?? {};
+  const integ = rec.Integrity ?? {};
+  let outcome = (OUTCOMES.includes(rec.Outcome) ? rec.Outcome : "Abandoned") as Outcome;
+  if (outcome === "InProgress") outcome = "Abandoned";
+
+  const reasons: string[] = JSON.parse(run.unranked_reasons || "[]");
+  const add = (r: string) => reasons.includes(r) || reasons.push(r);
+
+  const recordPlugins = plugins(integ.Plugins);
+  const result = await evaluate(env, run, {
+    outcome,
+    maxDepth: num(rec.MaxDescentDepthMeters, num(rec.MaxDepthMeters)),
+    deepestBiome: Math.trunc(num(rec.DeepestBiome)),
+    gameTime: num(rec.GameTime),
+    plugins: recordPlugins.length > 0 ? recordPlugins : JSON.parse(run.plugins),
+    multiplayer: !!run.multiplayer || !!integ.MultiplayerDetected,
+    moddedOptions: options(integ.ModdedOptions),
+  }, add);
+
+  if (integ.CheatsUsed || integ.CheatsActiveAtStart) add("cheats");
+  if (integ.RunSettingsModified) add("settings_modified");
+  if (integ.ModsChangedOnResume) add("mods_changed_on_resume");
+  if (integ.SaveRestoreSuspected) add("save_restore");
+  if (integ.ResumedAfterPeriodEnd) add("resumed_after_period_end");
+  if (integ.SeedOverriddenByMod) add("seed_overridden_by_mod");
+  for (const o of options(integ.UnrankedOptions)) add("option:" + o);
+  const startPlugins = new Set((JSON.parse(run.plugins) as PluginInfo[]).map((p) => p.guid));
+  if (recordPlugins.length > 0 && (recordPlugins.length !== startPlugins.size || recordPlugins.some((p) => !startPlugins.has(p.guid)))) add("mods_differ_from_start");
+  if (env.AUTH_MODE !== "trust" && !run.verified) add("unverified");
+
+  const ranked = reasons.length === 0;
+  const recordJson = JSON.stringify(rec);
+  await env.DB.prepare(
+    `UPDATE runs SET status = 'finished', finished_at = ?, character = ?, category = ?, subcategory = ?, ranked = ?, unranked_reasons = ?,
+       outcome = ?, max_depth = ?, deepest_biome = ?, game_time = ?, score = ?, multiplayer = ?, plugins = ?, record = ?, modded_options = ? WHERE id = ?`
+  ).bind(Date.now(), Math.trunc(num(rec.Character)), result.category, result.subcategory, ranked ? 1 : 0, JSON.stringify(reasons),
+    outcome, result.maxDepth, result.deepestBiome, result.gameTime, result.score, result.multiplayer ? 1 : 0,
+    JSON.stringify(result.plugins), recordJson.length <= MAX_BODY ? recordJson : null, JSON.stringify(options(integ.ModdedOptions)), run.id).run();
+
+  return json({ score: result.score, category: result.category, subcategory: result.subcategory, ranked, reasons });
+}
+
+interface EvalInput {
+  outcome: Outcome;
+  maxDepth: number;
+  deepestBiome: number;
+  gameTime: number;
+  plugins: PluginInfo[];
+  multiplayer: boolean;
+  moddedOptions?: string[];
+}
+
+/** Cross-checks the reported facts against the checkpoints, then categorises and scores. */
+async function evaluate(env: Env, run: RunRow, r: EvalInput, add: (reason: string) => void) {
+  const layers = (await env.DB.prepare("SELECT * FROM layers WHERE run_id = ? ORDER BY idx").bind(run.id).all<LayerRow>()).results;
+  const cat = categorise(r.plugins, r.multiplayer, await registry(env), r.moddedOptions ?? []);
+  for (const g of cat.bannedMods) add("banned_mod:" + g);
+
+  if (layers.length === 0) add("no_checkpoints");
+  let deepestCheckpoint = -1;
+  let maxTraveled = 0;
+  let checkpointDepth = 0;
+  let prev: LayerRow | null = null;
+  for (const l of layers) {
+    deepestCheckpoint = Math.max(deepestCheckpoint, l.biome_depth);
+    maxTraveled = Math.max(maxTraveled, l.total_traveled);
+    checkpointDepth = Math.max(checkpointDepth, l.max_depth);
+    // Layer seed must follow from the run seed (merc runs mix in 1).
+    const ok = [false, true].some((merc) => layerSeed(run.seed, l.biome_depth, l.total_traveled, l.endless_loops, merc) === l.layer_seed);
+    if (!ok) add("layer_seed_mismatch");
+    if (prev) {
+      if (l.game_time + 1 < prev.game_time) add("time_went_back");
+      // In-game time may run up to MAX_TIME_SCALE times faster than real time (built-in time skip).
+      if (l.game_time - prev.game_time > ((l.received_at - prev.received_at) / 1000) * MAX_TIME_SCALE + 120) add("implausible_time");
+    }
+    prev = l;
+  }
+  if (r.gameTime > ((Date.now() - run.started_at) / 1000) * MAX_TIME_SCALE + 120) add("implausible_time");
+
+  // Trust only what the checkpoints support.
+  const deepestBiome = Math.min(r.deepestBiome, Math.max(deepestCheckpoint, 0));
+  if (r.deepestBiome > deepestCheckpoint + 1) add("missing_checkpoints");
+  const maxDepth = r.maxDepth;
+  if (maxDepth > maxTraveled + 400) add("implausible_depth");
+
+  // Same layer seed must produce the same tiles (checked for vanilla runs only: other mods may change generation).
+  if (cat.category !== "modded") {
+    for (const l of layers) {
+      if (!l.blocks) continue;
+      const row = await env.DB.prepare(
+        `SELECT SUM(CASE WHEN l.blocks = ? THEN 1 ELSE 0 END) AS same, SUM(CASE WHEN l.blocks <> ? THEN 1 ELSE 0 END) AS diff
+         FROM layers l JOIN runs r ON r.id = l.run_id
+         WHERE l.layer_seed = ? AND l.run_id <> ? AND r.category IN ('vanilla', 'prepared') AND r.generation = ?`
+      ).bind(l.blocks, l.blocks, l.layer_seed, run.id, run.generation).first<{ same: number | null; diff: number | null }>();
+      if ((row?.diff ?? 0) >= 2 && (row?.same ?? 0) === 0) {
+        add("world_mismatch");
+        break;
+      }
+    }
+  }
+
+  return {
+    ...cat,
+    plugins: r.plugins,
+    multiplayer: r.multiplayer,
+    maxDepth,
+    deepestBiome,
+    gameTime: r.gameTime,
+    score: score({ maxDepth, deepestBiome, outcome: r.outcome, gameTime: r.gameTime }),
+  };
+}
+
+/** Runs still open after their period and grace time: Abandoned at the last checkpoint. */
+export async function finaliseExpired(env: Env, now: number): Promise<number> {
+  const open = (await env.DB.prepare("SELECT * FROM runs WHERE status IN ('started', 'active') LIMIT 500").all<RunRow>()).results;
+  let n = 0;
+  for (const run of open) {
+    if (now <= deadline(env, run)) continue;
+    const last = await env.DB.prepare("SELECT * FROM layers WHERE run_id = ? ORDER BY idx DESC LIMIT 1").bind(run.id).first<LayerRow>();
+    const reasons: string[] = JSON.parse(run.unranked_reasons || "[]");
+    const add = (r: string) => reasons.includes(r) || reasons.push(r);
+    const result = await evaluate(env, run, {
+      outcome: "Abandoned",
+      maxDepth: last?.max_depth ?? 0,
+      deepestBiome: last?.biome_depth ?? 0,
+      gameTime: last?.game_time ?? 0,
+      plugins: JSON.parse(run.plugins),
+      multiplayer: !!run.multiplayer,
+    }, add);
+    await env.DB.prepare(
+      `UPDATE runs SET status = 'abandoned', finished_at = ?, category = ?, subcategory = ?, ranked = ?, unranked_reasons = ?,
+         outcome = 'Abandoned', max_depth = ?, deepest_biome = ?, game_time = ?, score = ? WHERE id = ?`
+    ).bind(now, result.category, result.subcategory, reasons.length === 0 ? 1 : 0, JSON.stringify(reasons),
+      result.maxDepth, result.deepestBiome, result.gameTime, result.score, run.id).run();
+    n++;
+  }
+  return n;
+}
+
+async function leaderboard(env: Env, url: URL): Promise<Response> {
+  const period = periodById(url.searchParams.get("period") ?? "");
+  if (!period) throw new HttpError(400, "bad_period");
+  const difficulty = url.searchParams.get("difficulty") ?? "normal";
+  if (!isDifficulty(difficulty)) throw new HttpError(400, "bad_difficulty");
+  // Boards: solo / multiplayer -> period (Daily or Weekly) -> category -> difficulty.
+  const multiplayer = url.searchParams.get("multiplayer") === "1" ? 1 : 0;
+  const category = url.searchParams.get("category") ?? "vanilla";
+  if (!["vanilla", "prepared", "modded"].includes(category)) throw new HttpError(400, "bad_category");
+  const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit")) || 50));
+
+  // Parts of the period: a game update that changed generation closes the running boards.
+  const gens = (await env.DB.prepare(
+    `SELECT DISTINCT r.generation AS g FROM runs r LEFT JOIN builds b ON b.build_key = r.build_key
+     WHERE r.period_id = ? AND r.status IN ('finished', 'abandoned') AND (b.status IS NULL OR b.status <> 'pending') ORDER BY g`
+  ).bind(period.id).all<{ g: number }>()).results.map((x) => x.g);
+  const current = await currentGeneration(env.DB);
+  const asked = Number(url.searchParams.get("generation"));
+  const generation = gens.includes(asked) ? asked : gens.length > 0 ? gens[gens.length - 1] : current;
+
+  // Best run per player (Weekly allows many attempts; Daily has one per difficulty anyway).
+  const rows = await env.DB.prepare(
+    `SELECT * FROM (
+       SELECT r.score, r.max_depth, r.game_time, r.outcome, r.character, r.finished_at, r.multiplayer, p.persona, p.avatar,
+              ROW_NUMBER() OVER (PARTITION BY r.steam_id ORDER BY r.score DESC, r.finished_at ASC) AS best
+       FROM runs r JOIN players p ON p.steam_id = r.steam_id
+       LEFT JOIN builds b ON b.build_key = r.build_key
+       WHERE r.period_id = ? AND r.multiplayer = ? AND r.difficulty = ? AND r.generation = ? AND r.category = ? AND r.ranked = 1 AND r.hidden = 0
+         AND p.banned = 0 AND r.status IN ('finished', 'abandoned') AND (b.status IS NULL OR b.status <> 'pending'))
+     WHERE best = 1 ORDER BY score DESC, finished_at ASC LIMIT ?`
+  ).bind(period.id, multiplayer, difficulty, generation, category, limit).all<any>();
+
+  return json({
+    periodId: period.id,
+    difficulty,
+    category,
+    multiplayer: multiplayer === 1,
+    generation,
+    parts: gens.length > 1 ? gens : [],
+    final: Date.now() > period.end + graceMs(env) || generation < current,
+    entries: rows.results.map((r, i) => ({
+      rank: i + 1,
+      persona: r.persona ?? "Player",
+      avatar: r.avatar ?? "",
+      score: r.score,
+      maxDepth: Math.floor(r.max_depth ?? 0),
+      gameTime: Math.floor(r.game_time ?? 0),
+      outcome: r.outcome,
+      character: r.character,
+      finishedAt: r.finished_at,
+    })),
+  });
+}
+
+/** Periods that have results, newest first (for the public page and the admin period picker). */
+async function periodHistory(env: Env): Promise<Response> {
+  const rows = await env.DB.prepare(
+    `SELECT period_id AS id, mode, COUNT(*) AS runs, SUM(ranked) AS ranked, MAX(started_at) AS last
+     FROM runs WHERE status IN ('finished', 'abandoned') GROUP BY period_id ORDER BY last DESC LIMIT 120`
+  ).all();
+  const now = Date.now();
+  const cur = [periodAt("Daily", now).id, periodAt("Weekly", now).id];
+  return json({ current: cur, periods: rows.results });
+}
+
+async function getSetting(env: Env, key: string): Promise<string | null> {
+  return (await env.DB.prepare("SELECT value FROM settings WHERE key = ?").bind(key).first<{ value: string }>())?.value ?? null;
+}
+
+// ---------------------------------------------------------------- admin
+
+function requireAdmin(env: Env, req: Request) {
+  const auth = req.headers.get("authorization") ?? "";
+  if (!env.ADMIN_TOKEN || auth !== `Bearer ${env.ADMIN_TOKEN}`) throw new HttpError(401, "unauthorized");
+}
+
+async function admin(env: Env, req: Request, path: string, url: URL): Promise<Response> {
+  const method = req.method;
+  let m: RegExpExecArray | null;
+
+  if (method === "GET" && path === "/mods") {
+    return json((await env.DB.prepare("SELECT * FROM mods ORDER BY category, name").all()).results);
+  }
+  if (method === "GET" && path === "/mods/seen") {
+    // Mods in submitted runs that are not in the registry yet (they count as Modded).
+    const rows = await env.DB.prepare(
+      `SELECT json_extract(j.value, '$.guid') AS guid, MAX(json_extract(j.value, '$.name')) AS name,
+              COUNT(DISTINCT r.steam_id) AS players, MAX(r.started_at) AS last_seen
+       FROM runs r, json_each(r.plugins) j
+       WHERE json_extract(j.value, '$.guid') NOT IN (SELECT guid FROM mods)
+       GROUP BY guid ORDER BY players DESC LIMIT 200`
+    ).all();
+    return json(rows.results);
+  }
+  if ((m = /^\/mods\/([^/]+)$/.exec(path))) {
+    const guid = decodeURIComponent(m[1]);
+    if (method === "PUT") {
+      const d = await body(req);
+      if (!["vanilla", "prepared", "modded", "banned"].includes(d.category)) throw new HttpError(400, "bad_category");
+      await env.DB.prepare(
+        `INSERT INTO mods (guid, name, category, note, updated_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (guid) DO UPDATE SET name = excluded.name, category = excluded.category, note = excluded.note, updated_at = excluded.updated_at`
+      ).bind(guid, str(d.name) ?? guid, d.category, str(d.note, 500), Date.now()).run();
+      return json({ ok: true, recategorised: await recategorise(env) });
+    }
+    if (method === "DELETE") {
+      await env.DB.prepare("DELETE FROM mods WHERE guid = ?").bind(guid).run();
+      return json({ ok: true, recategorised: await recategorise(env) });
+    }
+  }
+  if (method === "POST" && path === "/recategorise") return json({ recategorised: await recategorise(env, url.searchParams.get("period")) });
+  if (method === "POST" && (m = /^\/runs\/([0-9a-f]{32})\/hide$/.exec(path))) {
+    const d = await body(req);
+    await env.DB.prepare("UPDATE runs SET hidden = ? WHERE id = ?").bind(d.hidden === false ? 0 : 1, m[1]).run();
+    return json({ ok: true });
+  }
+  if (method === "GET" && (m = /^\/runs\/([0-9a-f]{32})$/.exec(path))) {
+    const run = await env.DB.prepare("SELECT * FROM runs WHERE id = ?").bind(m[1]).first<any>();
+    if (!run) throw new HttpError(404, "run_not_found");
+    delete run.token_hash;
+    const layers = (await env.DB.prepare("SELECT * FROM layers WHERE run_id = ? ORDER BY idx").bind(m[1]).all()).results;
+    return json({ run, layers });
+  }
+  if (method === "GET" && path === "/runs") {
+    const period = url.searchParams.get("period") ?? periodAt("Daily", Date.now()).id;
+    const rows = await env.DB.prepare(
+      `SELECT r.id, r.steam_id, p.persona, r.mode, r.difficulty, r.status, r.category, r.multiplayer, r.ranked, r.unranked_reasons,
+              r.score, r.max_depth, r.game_time, r.outcome, r.hidden, r.started_at
+       FROM runs r LEFT JOIN players p ON p.steam_id = r.steam_id WHERE r.period_id = ? ORDER BY r.started_at DESC LIMIT 300`
+    ).bind(period).all();
+    return json(rows.results);
+  }
+  if (method === "POST" && (m = /^\/players\/(\d{17})\/ban$/.exec(path))) {
+    const d = await body(req);
+    await env.DB.prepare("UPDATE players SET banned = ? WHERE steam_id = ?").bind(d.banned === false ? 0 : 1, m[1]).run();
+    return json({ ok: true });
+  }
+  if (method === "POST" && path === "/finalise") return json({ finalised: await finaliseExpired(env, Date.now()) });
+  if (method === "GET" && path === "/periods") {
+    const rows = await env.DB.prepare(
+      `SELECT period_id AS id, mode, COUNT(*) AS runs, SUM(CASE WHEN status IN ('started', 'active') THEN 1 ELSE 0 END) AS open,
+              MAX(started_at) AS last FROM runs GROUP BY period_id ORDER BY last DESC LIMIT 200`
+    ).all();
+    return json(rows.results);
+  }
+  if (method === "GET" && path === "/builds") {
+    const builds = (await env.DB.prepare(
+      `SELECT b.*, (SELECT COUNT(*) FROM runs r WHERE r.build_key = b.build_key) AS runs FROM builds b ORDER BY first_seen DESC`
+    ).all()).results;
+    const generations = (await env.DB.prepare("SELECT * FROM generations ORDER BY id DESC").all()).results;
+    return json({ builds, generations });
+  }
+  if (method === "POST" && (m = /^\/builds\/([0-9a-f]{64}:\d+)\/decide$/.exec(path))) {
+    const d = await body(req);
+    if (d.verdict !== "same" && d.verdict !== "new") throw new HttpError(400, "bad_verdict");
+    const generation = await decide(env.DB, m[1], d.verdict, "admin", str(d.note, 300), Date.now());
+    return json({ ok: true, generation });
+  }
+  if (method === "GET" && path === "/settings") {
+    return json((await env.DB.prepare("SELECT key, value FROM settings").all()).results);
+  }
+  if (method === "PUT" && (m = /^\/settings\/([a-z_]+)$/.exec(path))) {
+    if (!["min_mod_version"].includes(m[1])) throw new HttpError(400, "unknown_setting");
+    const d = await body(req);
+    const value = str(d.value, 40) ?? "";
+    if (value && !/^\d+(\.\d+){0,3}$/.test(value)) throw new HttpError(400, "bad_value");
+    await env.DB.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").bind(m[1], value).run();
+    return json({ ok: true });
+  }
+  throw new HttpError(404, "not_found");
+}
+
+/** After a registry change: recompute category, subcategory and banned-mod reasons of finished runs. */
+async function recategorise(env: Env, periodId?: string | null): Promise<number> {
+  const reg = await registry(env);
+  const sql = periodId
+    ? env.DB.prepare("SELECT id, plugins, multiplayer, unranked_reasons, modded_options FROM runs WHERE status IN ('finished', 'abandoned') AND period_id = ?").bind(periodId)
+    : env.DB.prepare("SELECT id, plugins, multiplayer, unranked_reasons, modded_options FROM runs WHERE status IN ('finished', 'abandoned') AND started_at > ?").bind(Date.now() - 8 * 86_400_000);
+  const rows = (await sql.all<{ id: string; plugins: string; multiplayer: number; unranked_reasons: string; modded_options: string }>()).results;
+  const updates: D1PreparedStatement[] = [];
+  for (const r of rows) {
+    const cat = categorise(JSON.parse(r.plugins), !!r.multiplayer, reg, JSON.parse(r.modded_options || "[]"));
+    const reasons = (JSON.parse(r.unranked_reasons) as string[]).filter((x) => !x.startsWith("banned_mod:"));
+    for (const g of cat.bannedMods) reasons.push("banned_mod:" + g);
+    updates.push(env.DB.prepare("UPDATE runs SET category = ?, subcategory = ?, unranked_reasons = ?, ranked = ? WHERE id = ?")
+      .bind(cat.category, cat.subcategory, JSON.stringify(reasons), reasons.length === 0 ? 1 : 0, r.id));
+  }
+  for (let i = 0; i < updates.length; i += 50) await env.DB.batch(updates.slice(i, i + 50));
+  return updates.length;
+}
