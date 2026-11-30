@@ -36,6 +36,14 @@ namespace DailySeeds.Determinism
             StartMethodSeeder.ResetOrdinals();
 
             DebugLog.Info($"Generating layer {w.biomeDepth} (traveled {w.totalTraveled}, loops {w.endlessLoops}) with seed {SeedMath.ToHex(layerSeed)}");
+            if (Integrity.QolSeedProbe.TryRead(out bool qolSeeded, out long qolSeed))
+            {
+                DebugLog.Info($"QoL Unknown seed state: seeded={qolSeeded}, seed={qolSeed}");
+                RunRecord r = RunContext.Current;
+                if (qolSeeded && !r.Integrity.SeedOverriddenByMod)
+                    Run.RunPatches.MarkForeignSeed(r, $"QoL Unknown seeded run active on layer {w.biomeDepth} (seed {qolSeed})",
+                        cancelOnServer: r.Layers.Count == 0 && r.SaveLoads == 0);
+            }
             __result = new SeededCoroutine(__result, SeedMath.ToUnitySeed(layerSeed), new LayerObserver(w, layerSeed));
         }
 

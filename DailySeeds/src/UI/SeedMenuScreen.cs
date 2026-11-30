@@ -266,8 +266,14 @@ namespace DailySeeds.UI
             footer.offsetMin = new Vector2(80f, 50f);
             footer.offsetMax = new Vector2(-60f, 150f);
 
+            // Several notes can pile up (blocker, mods, multiplayer): wrap and shrink to the box instead of
+            // overflowing onto the character names above and off the bottom of the screen.
             _notes = UiKit.Text(footer, "Notes", "", 24f, TextAlignmentOptions.MidlineLeft);
-            _notes.rectTransform.Stretch(0f, 600f, 0f, 0f);
+            _notes.rectTransform.Stretch(0f, 600f, -18f, -32f); // from 18 px above the footer down to 18 px above the screen edge
+            _notes.enableAutoSizing = true;
+            _notes.fontSizeMax = 24f;
+            _notes.fontSizeMin = 13f;
+            _notes.overflowMode = TextOverflowModes.Truncate;
 
             _back = UiKit.TextButton(footer, "Back", Loc("back", "Back"), 32f, Back, out _);
             ((RectTransform)_back.transform).Place(new Vector2(1f, 0.5f), new Vector2(-360f, 0f), new Vector2(220f, 90f));

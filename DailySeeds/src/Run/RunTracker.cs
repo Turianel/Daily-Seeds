@@ -39,6 +39,14 @@ namespace DailySeeds.Run
                 r.Integrity.MultiplayerDetected = true;
                 DebugLog.Warn("Multiplayer session detected during seeded run: Multiplayer category.");
             }
+            if (!r.Integrity.CheatsUsed && MultiplayerProbe.CheatRulesOn())
+            {
+                r.Integrity.CheatsUsed = true;
+                r.Integrity.Notes.Add("multiplayer cheat rule on (sv_cheats / AllowClientCheatCommands)");
+                const string msg = "Multiplayer cheats were turned on: this seeded run will not be ranked.";
+                DebugLog.Warn(msg);
+                RunContext.PendingAlert = msg;
+            }
             if (SteamManager.disableAchievements && !r.Integrity.CheatsUsed && !r.Integrity.CheatsActiveAtStart)
             {
                 // Covers loading a save the game itself marked as cheated.

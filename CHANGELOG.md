@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.1
+
+- QoL Unknown works in multiplayer (Casualties: Together). Single player is still blocked.
+- QoL Unknown's own seed is checked on every layer; a run it reseeds is not ranked.
+- Multiplayer cheats (`sv_cheats`) block the start and make a run unranked.
+- Menu notes no longer overflow the screen.
+
 ## 0.1.0
 
 First test build (pre-release).

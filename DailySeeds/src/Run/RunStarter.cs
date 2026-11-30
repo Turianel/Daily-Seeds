@@ -60,6 +60,11 @@ namespace DailySeeds.Run
                 reason = "Only the host can start a seeded run.";
                 return false;
             }
+            if (MultiplayerProbe.CheatRulesOn())
+            {
+                reason = "Multiplayer cheats are on (lobby rule sv_cheats). Turn them off to start a seeded run.";
+                return false;
+            }
             // Casualties Together refuses StartRun outside a lobby. Do not call it then: other mods' StartRun
             // prefixes still run, and QoL Unknown arms its random seed there, which then leaks into the next run.
             if (MultiplayerProbe.TogetherInstalled && !MultiplayerProbe.SessionRunning())

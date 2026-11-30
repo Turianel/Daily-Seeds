@@ -37,10 +37,11 @@ namespace DailySeeds.UI
              "Mods the server does not know yet count as Modded until they are reviewed.\n" +
              "4. <color=#ffc300>Difficulty</color>.\n" +
              "Daily attempts are counted separately for solo and multiplayer.\n" +
-             "QoL Unknown is not compatible: it changes world generation on every run, so seeded runs cannot start while it is installed."),
+             "QoL Unknown changes world generation in single player, so solo seeded runs cannot start while it is installed. " +
+             "Multiplayer seeded runs through Casualties Together work with it; its gameplay options put the run on the Modded boards."),
 
             ("Fair play",
-             "A run is not ranked if cheats or console commands that disable achievements were used, if the run settings differ from the chosen preset, " +
+             "A run is not ranked if cheats or console commands that disable achievements were used, if multiplayer cheats (the lobby rule sv_cheats) were on, if the run settings differ from the chosen preset, " +
              "if an older save was loaded, or if mods or game files changed during the run. Suspicious results can be removed by moderation."),
 
             ("Multiplayer",

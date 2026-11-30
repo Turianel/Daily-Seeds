@@ -60,6 +60,7 @@ Daily attempts are counted separately for solo and multiplayer.
 A run is **not ranked** in any of these cases:
 
 - cheats or console commands that disable achievements were used;
+- multiplayer cheats (`sv_cheats`) were turned on;
 - the run settings differ from the chosen preset;
 - an older save was loaded;
 - mods or game files changed during the run.
@@ -98,7 +99,7 @@ Nothing else is collected.
 | CUCoreLib | Fine (Vanilla) |
 | Safe Spawn Fix | Fine (Vanilla) |
 | Casualties: Prepared, Starter Kits | Prepared boards |
-| QoL Unknown | **Not compatible yet.** It replaces the world seed, so seeded runs cannot start while it is installed. Hope to fix this asap |
+| QoL Unknown | **Multiplayer only for now.** In single player it changes world generation, so solo seeded runs cannot start while it is installed. Hope to fix this asap |
 | Other gameplay mods | Modded boards |
 
 ### For mod authors
@@ -125,8 +126,9 @@ Server: see [`server/README.md`](server/README.md).
 
 ## TODO
 
-- [ ] **QoL Unknown compatibility**: waiting for QoL to skip its own seeding during seeded runs. Then QoL counts as Vanilla.
+- [ ] **QoL Unknown in single player** ([notes](QOL_COMPATIBILITY.md)).
 - [ ] **Menu art**: a proper sprite for the seeded-runs sign (`assets/menu_button.png`) and a mod icon.
+- [ ] **Menu style**: virtual-simulation terminal look.
 - [ ] **More testing**:
   - multiplayer runs;
   - continuing saved runs;

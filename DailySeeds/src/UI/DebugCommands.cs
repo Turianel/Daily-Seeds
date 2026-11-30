@@ -28,6 +28,7 @@ namespace DailySeeds.UI
             ("attempts", "List the local daily attempts."),
             ("reset", "reset daily | reset all: forget local daily attempts (today / everything)."),
             ("cancel", "Drop an armed seeded run that has not started yet."),
+            ("qol", "QoL Unknown: every qol.* game setting with its value, and its seeded-run state."),
             ("world", "Mod world settings registered through CUCoreLib, with current and default values."),
             ("menu", "menu open | layers | edit | reset: seeded-run screen and the panorama button placement."),
             ("verbose", "verbose on|off: detailed trace in the console and log."),
@@ -99,6 +100,9 @@ namespace DailySeeds.UI
                     DebugLog.Reply($"World settings: {entries.Count}");
                     foreach (var e in entries) DebugLog.Reply($"  {e.Id} = {e.Value} (default {e.Default}) {e.Name}");
                     break;
+                case "qol":
+                    Qol();
+                    break;
                 case "cancel":
                     if (RunContext.Pending == null) DebugLog.Reply("Nothing armed.");
                     else RunStarter.Cancel();
@@ -113,6 +117,30 @@ namespace DailySeeds.UI
                     DebugLog.Reply($"Unknown subcommand '{sub}'. Try 'dr help'.");
                     break;
             }
+        }
+
+        private static void Qol()
+        {
+            DebugLog.Reply(QolSeedProbe.TryRead(out bool seeded, out long seed)
+                ? $"QoL seed state: seeded={seeded}, seed={seed}"
+                : "QoL seed state: not readable (QoL not loaded?)");
+            int n = 0;
+            foreach (Setting s in Settings.settings ?? new List<Setting>())
+            {
+                if (s?.name == null || !s.name.StartsWith("qol.", StringComparison.Ordinal)) continue;
+                string v;
+                switch (s)
+                {
+                    case SettingBool b: v = b.value.ToString(); break;
+                    case SettingInt i: v = i.value.ToString(); break;
+                    case SettingDropdown d: v = d.value.ToString(); break;
+                    case SettingFloat f: v = f.value.ToString(System.Globalization.CultureInfo.InvariantCulture); break;
+                    default: v = "(" + s.GetType().Name + ")"; break;
+                }
+                DebugLog.Reply($"  {s.name} = {v}");
+                n++;
+            }
+            DebugLog.Reply($"QoL settings: {n}");
         }
 
         private static void Status()

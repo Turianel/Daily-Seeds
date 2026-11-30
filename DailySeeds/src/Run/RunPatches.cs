@@ -106,7 +106,7 @@ namespace DailySeeds.Run
         /// <summary>Set for the Activate call when another mod announced its own seed for this world.</summary>
         private static string _foreignSeedMessage;
 
-        private static void MarkForeignSeed(RunRecord record, string message, bool cancelOnServer)
+        internal static void MarkForeignSeed(RunRecord record, string message, bool cancelOnServer)
         {
             record.Integrity.SeedOverriddenByMod = true;
             record.Integrity.Notes.Add("seed replaced by another mod: " + message);
