@@ -1,4 +1,9 @@
-# Daily Seeds
+<p align="center"> 
+<img width="336" height="336" alt="DailySeedsIcon" src="https://github.com/user-attachments/assets/85cd4b8d-3836-4af9-b791-e6ca2ee68136" />
+
+
+<h1 align="center"> Daily Seeds </h1>
+
 
 A BepInEx mod for **Casualties: Unknown**: Gives players to run the same world and competes on a shared online leaderboard.
 
