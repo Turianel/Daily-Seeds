@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fnv1a64, layerSeed, splitMix64, toHex } from "../src/seedmath.ts";
 import { periodAt, periodById } from "../src/periods.ts";
-import { categorise, score } from "../src/score.ts";
+import { categorise, missingRequired, score } from "../src/score.ts";
+import { ratingPoints } from "../src/rating.ts";
 
 // Values taken from a real client log (BepInEx/LogOutput.log).
 test("seed math matches the C# client", () => {
@@ -44,4 +45,16 @@ test("categories from the registry", () => {
   assert.equal(categorise([{ guid: "x.bad" }], false, reg).category, "modded");
   // A gameplay option of an allowed mod means Modded.
   assert.equal(categorise([{ guid: "net.cucorelib" }], false, reg, ["qol.game.disableradline"]).category, "modded");
+});
+
+test("QoL Unknown is required", () => {
+  assert.deepEqual(missingRequired([{ guid: "net.cucorelib" }]), ["QoL Unknown"]);
+  assert.deepEqual(missingRequired([{ guid: "org.bepinex.plugins.qol_unknown" }]), []);
+});
+
+test("rating points (placeholder table)", () => {
+  assert.equal(ratingPoints(1, 50, "Daily"), 25);
+  assert.equal(ratingPoints(10, 50, "Daily"), 1);
+  assert.equal(ratingPoints(11, 50, "Daily"), 0);
+  assert.equal(ratingPoints(1, 50, "Weekly"), 75);
 });

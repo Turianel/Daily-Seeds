@@ -13,9 +13,10 @@ namespace DailySeeds.UI
              "<color=#ffc300>Weekly</color>: a new world every Monday (UTC). Unlimited attempts, your best run counts."),
 
             ("How to play",
-             "Click the seeded-runs sign on the rock. Pick a mode and a difficulty, press Next, choose your character and press Start.\n" +
+             "Pick a mode and a difficulty, press Next, choose your character and press Start.\n" +
              "Each difficulty (Tough, Relaxed, Paradise, Desolate, Unchipped, Endless) has its own world and its own leaderboard. " +
-             "You can select a difficulty you already played today to look at its leaderboard; only starting it is blocked."),
+             "You can select a difficulty you already played today to look at its leaderboard; only starting it is blocked.\n" +
+             "Click a leaderboard row to see the mods and layers of that run."),
 
             ("Score",
              "+10 per metre on the way down (layers 1 to 10).\n" +
@@ -37,8 +38,7 @@ namespace DailySeeds.UI
              "Mods the server does not know yet count as Modded until they are reviewed.\n" +
              "4. <color=#ffc300>Difficulty</color>.\n" +
              "Daily attempts are counted separately for solo and multiplayer.\n" +
-             "QoL Unknown changes world generation in single player, so solo seeded runs cannot start while it is installed. " +
-             "Multiplayer seeded runs through Casualties Together work with it; its gameplay options put the run on the Modded boards."),
+             "QoL Unknown is required: it generates the seeded world. With its default options the run stays Vanilla; its gameplay options put the run on the Modded boards."),
 
             ("Fair play",
              "A run is not ranked if cheats or console commands that disable achievements were used, if multiplayer cheats (the lobby rule sv_cheats) were on, if the run settings differ from the chosen preset, " +

@@ -21,7 +21,7 @@ namespace DailySeeds.Determinism
     /// Wraps a (possibly nested) coroutine so that every step runs on a private UnityEngine.Random
     /// stream. The game's generation is spread over many frames and other scripts consume the
     /// global Random in between; swapping Random.state around each MoveNext isolates the
-    /// generator from them, making the result depend only on the initial seed.
+    /// generator from them, making the result depend only on the seeds set by the stage prefixes.
     ///
     /// Nested IEnumerators yielded by the inner routine are flattened and driven here, otherwise
     /// Unity would run them itself outside of the swapped state. Every other yield instruction
@@ -36,15 +36,12 @@ namespace DailySeeds.Determinism
 
         public object Current { get; private set; }
 
-        public SeededCoroutine(IEnumerator inner, int seed, IGenerationObserver observer)
+        /// <summary>Starts the private stream from the current Random state (already seeded for the layer).</summary>
+        public SeededCoroutine(IEnumerator inner, IGenerationObserver observer)
         {
             _stack.Push(inner);
             _observer = observer;
-
-            Random.State outer = Random.state;
-            Random.InitState(seed);
             _state = Random.state;
-            Random.state = outer;
         }
 
         /// <summary>

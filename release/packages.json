@@ -1,0 +1,36 @@
+{
+  "_comment": "Release targets. Read by release/release.py (zips, Thunderstore manifest) and .github/workflows/publish.yml (Nexus Mods / Thunderstore upload). GitHub assets have no version in their names, so releases/latest/download/<name> always points at the newest build.",
+  "project": "DailySeeds",
+  "assembly": "DailySeeds",
+  "tag_prefix": "v",
+  "release_title": "Daily Seeds",
+  "assets": {
+    "plain": "DailySeeds.zip",
+    "thunderstore": "DailySeeds-thunderstore.zip"
+  },
+  "nexus": {
+    "_mod_id": "global v3 API id: GET https://api.nexusmods.com/v3/games/scavprototype/mods/<page id> -> data.id",
+    "mod_id": "36039070581948",
+    "file_id": 8510139,
+    "category": "main",
+    "display_name": "Daily Seeds"
+  },
+  "thunderstore": {
+    "namespace": "Turianel_mod_team",
+    "name": "DailySeeds",
+    "description": "Daily and Weekly seeded runs: everyone plays the same world and competes on an online leaderboard.",
+    "website_url": "https://github.com/Turianel/Daily-Seeds",
+    "readme": "release/thunderstore/README.md",
+    "icon": "release/thunderstore/icon.png",
+    "dependencies": [
+      "BepInEx-BepInExPack-5.4.2305",
+      "Jimmyking-QoL_Unknown-1.1.5"
+    ],
+    "repository": "https://thunderstore.io",
+    "community": "casualties-unknown",
+    "categories": [
+      "mods",
+      "ai-generated"
+    ]
+  }
+}

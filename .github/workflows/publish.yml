@@ -1,0 +1,125 @@
+# Uploads a published GitHub release (tag v1.2.3) to Nexus Mods and Thunderstore.
+# Releases are created locally by release/release.py (the build needs the game's assemblies).
+# Targets (Nexus ids, Thunderstore package) come from release/packages.json; Nexus is skipped while its ids are null.
+# Secrets: NEXUS (Nexus Mods API key), THUNDERSTORE (Thunderstore service account token).
+name: Publish to Nexus Mods and Thunderstore
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish again (v1.2.3)
+        required: true
+      targets:
+        description: Where to upload (a second Nexus upload of the same tag adds a duplicate version)
+        type: choice
+        options: [all, nexus, thunderstore]
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+      TARGETS: ${{ inputs.targets || 'all' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve package
+        id: pkg
+        shell: python
+        run: |
+          import json, os
+          tag = os.environ["TAG"]
+          cfg = json.load(open("release/packages.json", encoding="utf-8"))
+          if not tag.startswith(cfg["tag_prefix"]):
+              raise SystemExit(f"::error::Tag {tag} does not start with {cfg['tag_prefix']}")
+          version = tag[len(cfg["tag_prefix"]):]
+          ts, nx = cfg["thunderstore"], cfg["nexus"]
+          # tcli project file, generated from packages.json
+          with open("thunderstore.toml", "w", encoding="utf-8") as f:
+              f.write('[config]\nschemaVersion = "0.0.1"\n\n')
+              f.write(f'[package]\nnamespace = "{ts["namespace"]}"\nname = "{ts["name"]}"\n')
+              f.write(f'versionNumber = "{version}"\ndescription = "{ts["description"]}"\n')
+              f.write(f'websiteUrl = "{ts["website_url"]}"\ncontainsNsfwContent = false\n\n')
+              # not used with --file, kept so the project file is complete
+              f.write(f'[build]\nicon = "./{ts["icon"]}"\nreadme = "./{ts["readme"]}"\noutdir = "./build"\n\n')
+              f.write(f'[publish]\nrepository = "{ts["repository"]}"\ncommunities = ["{ts["community"]}"]\n\n')
+              f.write('[publish.categories]\n' + f'{ts["community"]} = {json.dumps(ts["categories"])}\n')
+          out = {
+              "version": version,
+              "nexus_ready": str(bool(nx["mod_id"] and nx["file_id"])).lower(),
+              "mod_id": nx["mod_id"] or "",
+              "file_id": nx["file_id"] or "",
+              "category": nx["category"],
+              "display_name": nx["display_name"],
+              "zip": cfg["assets"]["plain"],
+              "ts_zip": cfg["assets"]["thunderstore"],
+              "title": f'{cfg["release_title"]} {version}',
+          }
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              for k, v in out.items():
+                  f.write(f"{k}={v}\n")
+          print(json.dumps(out, indent=2))
+
+      - name: Download release assets
+        run: |
+          gh release download "$TAG" --pattern '*.zip' --dir .
+          ls -la *.zip
+          test -f "${{ steps.pkg.outputs.zip }}"
+          test -f "${{ steps.pkg.outputs.ts_zip }}"
+
+      - name: Release notes
+        id: notes
+        run: |
+          body=$(gh release view "$TAG" --json body --jq .body)
+          {
+            echo "changelog<<DAILYSEEDS_EOF"
+            echo "$body"
+            echo "DAILYSEEDS_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Nexus Mods not configured
+        if: (env.TARGETS == 'all' || env.TARGETS == 'nexus') && steps.pkg.outputs.nexus_ready != 'true'
+        run: echo "::warning::Nexus mod_id / file_id are not set in release/packages.json; skipping Nexus Mods."
+
+      - name: Upload to Nexus Mods
+        if: (env.TARGETS == 'all' || env.TARGETS == 'nexus') && steps.pkg.outputs.nexus_ready == 'true'
+        uses: Nexus-Mods/upload-action@v1.0.0-beta.11
+        with:
+          api_key: ${{ secrets.NEXUS }}
+          mod_id: ${{ steps.pkg.outputs.mod_id }}
+          file_id: ${{ steps.pkg.outputs.file_id }}
+          filename: ${{ steps.pkg.outputs.zip }}
+          version: ${{ steps.pkg.outputs.version }}
+          display_name: ${{ steps.pkg.outputs.display_name }}
+          category: ${{ steps.pkg.outputs.category }}
+          description: ${{ steps.pkg.outputs.title }}
+          archive_existing_version: 'true'
+          update_mod_version: 'true'
+          changelog: ${{ steps.notes.outputs.changelog }}
+
+      - uses: actions/setup-dotnet@v4
+        if: env.TARGETS == 'all' || env.TARGETS == 'thunderstore'
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Upload to Thunderstore
+        if: env.TARGETS == 'all' || env.TARGETS == 'thunderstore'
+        env:
+          TCLI_AUTH_TOKEN: ${{ secrets.THUNDERSTORE }}
+        run: |
+          if [ -z "$TCLI_AUTH_TOKEN" ]; then echo "::error::Secret THUNDERSTORE is empty"; exit 1; fi
+          dotnet tool install --global tcli --version 0.2.3
+          cat thunderstore.toml
+          tcli publish --config-path thunderstore.toml --file "${{ steps.pkg.outputs.ts_zip }}"

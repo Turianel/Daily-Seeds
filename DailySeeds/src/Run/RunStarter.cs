@@ -45,6 +45,11 @@ namespace DailySeeds.Run
                 reason = "Main menu not ready";
                 return false;
             }
+            if (!QolSeedProbe.Present)
+            {
+                reason = "QoL Unknown is required for seeded runs. Install it.";
+                return false;
+            }
             if (Connecting)
             {
                 reason = "Connecting to the server...";
@@ -220,6 +225,17 @@ namespace DailySeeds.Run
             DebugLog.Info($"Armed {record.Mode} {record.PeriodId} on {Difficulty.DisplayName(record.Difficulty)} ({record.Difficulty}), seed {record.RunSeed}" +
                           (record.Offline ? " [offline, unranked]" : $" [server run {record.ServerRunId}]") +
                           (string.IsNullOrEmpty(Plugin.SeedOverride.Value) ? "" : " [seed override]"));
+
+            // QoL Unknown generates the world: give it our seed before its StartRun hook would pick a random one.
+            // Also in multiplayer: Casualties Together loads the world later, and QoL keeps the seed until then.
+            int worldSeed = RunContext.WorldSeedOf(record);
+            if (!QolSeedProbe.TrySetSeed(worldSeed))
+            {
+                RunContext.DropPending("QoL Unknown did not accept the seed");
+                Fail("QoL Unknown did not accept the world seed. Update QoL Unknown or report this.", offerOffline: false);
+                return;
+            }
+            DebugLog.Info($"QoL Unknown seed set to {worldSeed}.");
 
             InvokingStartRun = true;
             try

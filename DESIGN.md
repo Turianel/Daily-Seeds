@@ -18,9 +18,9 @@ many frames while other scripts also consume `Random`.
 
 | Mechanism | Where |
 |---|---|
-| `GenerateWorld()` result wrapped in `SeededCoroutine`: private `Random.State` swapped in around every `MoveNext`, nested IEnumerators flattened | `Determinism/SeededCoroutine.cs`, `DeterminismPatches.cs` |
-| Layer seed = `Mix(runSeed, biomeDepth, totalTraveled, endlessLoops, isMercRun)`, so a reloaded save regenerates the same layer | `DeterminismPatches.GenerateWorldPostfix` |
-| `WorldGeneration.Start` (sky, rain, first earthquake) seeded | `RunPatches.WorldStartPrefix` → `DeterminismPatches.SeedSceneStart` |
+| **QoL Unknown generates the world** (required). World seed = `ToWorldSeed(runSeed)` (positive int), handed to `SeedManager.SetSeed` before `StartRun`, in single player and multiplayer. See QOL_COMPATIBILITY.md | `Integrity/QolSeedProbe.cs`, `RunStarter.Arm` |
+| `GenerateWorld()` result wrapped in `SeededCoroutine`: starts from the state QoL's stage prefixes set, private `Random.State` swapped in around every `MoveNext`, nested IEnumerators flattened | `Determinism/SeededCoroutine.cs`, `DeterminismPatches.cs` |
+| Daily Seeds layer seed = `Mix(runSeed, biomeDepth, totalTraveled, endlessLoops, isMercRun)`: seeds the `Start()` rolls below and labels the fingerprint | `DeterminismPatches.GenerateWorldPostfix` |
 | Every `void Start()` of game MonoBehaviours runs on a stream seeded by (layer seed, type, 0.5-unit cell, ordinal). This covers loot rolled in `Start` (e.g. `CorpseScript`) | `Determinism/StartMethodSeeder.cs` |
 | `SeasonalManager.GetSeasonalEvent` follows the period start date (UTC), not the local clock | `DeterminismPatches.SeasonalPrefix` |
 | World generation does not depend on the character (`charType` is only used for UI) | verified in `WorldGeneration.cs` |
@@ -42,41 +42,14 @@ The first test build hashed fluids together with tiles, and took the hash after 
 Open risk: placement uses physics raycasts, which could depend on collider update timing. The
 stage hashes are meant to catch this.
 
-### Incompatible mods
+### QoL Unknown and incompatible mods
 
-`Integrity/IncompatibleMods.cs`: presence check by GUID only. These mods are never read,
-patched or configured. A seeded run cannot start while one of them is loaded.
+QoL Unknown is required since determinism version 3 (2026-12-03): see QOL_COMPATIBILITY.md. Without it `RunStarter.CanStart` refuses, and the server refuses `/v1/runs/start` (`REQUIRED_MODS` in `server/src/score.ts`).
 
-| Mod | GUID | Reason |
-|---|---|---|
-| QoL Unknown | `org.bepinex.plugins.qol_unknown` | Its own seeded-runs feature changes world generation on every run. In tests, every attempt with it produced a different world. |
-
-QoL Unknown is in almost every modpack, so making it count as Vanilla is a goal. Its source is
-closed until the game's Steam release, and its author does not accept code contributions.
-Daily Seeds therefore does not hook into QoL's code. The path forward is an official
-integration point agreed with the author (who also maintains CUCoreLib). For example, QoL could
-leave world generation alone while another mod's seeded run is active.
-
-**Integration path (from the author, 2026-11-29): CUCoreLib 1.2 `WorldSettingsRegistry`** (nightly build).
-- Mods register per-run world settings on the run-settings panel. QoL was the first user of this system.
-- The values live in CUCoreLib (`WorldSettingsRegistry.Values`), not in the vanilla `runSettings`. They save with the run and travel in preset codes.
-- `PreRunScript.ApplyPreset` (called by the seeded-run screen at start) resets them to the preset's defaults.
-- Daily Seeds reads them only through the public API, by reflection (`Integrity/WorldSettingsProbe.cs`):
-  - at arming it snapshots every value;
-  - at world start it compares them, and any change makes the run unranked (`RunSettingsModified`);
-  - both snapshots go into the record (`WorldSettingsAtArm`, `WorldSettings`).
-- `dr world` lists the registered settings.
-- **Next step:** with QoL and the CUCoreLib nightly installed, identify QoL's settings. Then check that a seeded run with the preset defaults gives the same fingerprints as without QoL. If it does, QoL leaves the incompatible list and the server registry marks it `vanilla`. If QoL's seeding is on by default, agree with the author which value of its setting Daily Seeds may force for seeded runs.
-
-**Findings with QoL Unknown 1.1.5 (2026-11-29).**
-- **QoL does not change worlds by itself.** With its random seeded run inactive, the tiles match a run without QoL bit for bit.
-- **Its random seed replaces ours** when it is active. QoL logs `Random seeded run started with seed: …` inside `StartRun`; the autosave meta holds `SeedInput` and `SeedValue`.
-- **A refused `StartRun` still arms that seed**, which then leaks into the next run. Daily Seeds therefore never calls `StartRun` when it would be refused: Together installed without a lobby, or the tutorial not done.
-- **Interim guard** (`Integrity/ForeignSeedWatcher.cs`, a standard BepInEx log listener, nothing inside QoL):
-  - when that message appears before a world is generated, the online run is cancelled on the server (the Daily attempt comes back) and continues offline;
-  - the run is flagged `SeedOverriddenByMod` and the player is alerted.
-- **QoL gameplay options** are read from the game's `Settings` (`Integrity/QolOptions.cs`, list approved by the user). Rule-changing options put the run in Modded (`Integrity.ModdedOptions`, also sent at start); `achievementswithcheats` makes it unranked. Options switched on mid-run are caught by the tracker's poll.
-- **Public flag for the author:** `DailySeeds.DailySeedsApi.SeededRunActive`, so QoL can skip its own seeding during a seeded run.
+- **Seed check on every layer** (`Integrity/QolSeedProbe.cs`): QoL must report our world seed; otherwise the run is flagged `SeedOverriddenByMod` (a fresh online run is cancelled on the server).
+- **Log guard** (`Integrity/ForeignSeedWatcher.cs`): flags the run if QoL logs `Random seeded run started` (QoL picked its own seed).
+- **QoL gameplay options** are read from the game's `Settings` (`Integrity/QolOptions.cs`): rule-changing options put the run in Modded, `achievementswithcheats` makes it unranked.
+- `Integrity/IncompatibleMods.cs`: presence check by GUID or name; a seeded run cannot start while a listed mod is loaded. The list is empty now.
 
 Note: HarmonyX runs **every** prefix; returning false only clears `runOriginal`. A prefix of
 ours cannot stop another mod's prefix from running.
@@ -213,7 +186,9 @@ Free tier: 100k requests/day, D1 (SQLite) with 5 GB. Setup and deploy steps: `se
   - depth must be plausible against `totalTraveled`;
   - the client's integrity flags apply;
   - mods marked banned make the run unranked.
-- `GET  /v1/leaderboard?period=&difficulty=&category=vanilla|modded|multiplayer&subcategory=prepared`: persona name and avatar, no SteamID.
+- `GET  /v1/leaderboard?period=&difficulty=&category=vanilla|prepared|modded&multiplayer=0|1`: persona name and avatar, no SteamID; each entry has the run `id`.
+- `GET  /v1/runs/{id}`: public details of a finished run, opened by clicking a leaderboard row (game and site): mods with version and registry category, QoL gameplay options, game time at each layer. New per-run facts go here, not into the board list.
+- **Rating (groundwork, off).** When a period is over (grace included) and has no open runs, every ranked player of every board gets a place and points (`server/src/rating.ts`, tables `rating_awards` / `rating_periods`, migration 0007). The points table is a placeholder (`ratingPoints`, rules `draft-1`); the cron awards only while the setting `rating_enabled` is `1`. Admin: `GET /v1/admin/rating/preview?period=` (dry run), `POST /v1/admin/rating/award?period=` (write or rewrite). No public rating endpoint yet.
 - Runs still open after period end + `LATE_GRACE_HOURS` are finalised as Abandoned at their last checkpoint (hourly cron).
 - **Mod registry** (`mods` table): vanilla / prepared / modded / banned. Unknown mods count as modded. Edited from `/admin` (bearer `ADMIN_TOKEN`), which also lists unknown mods seen in runs. A change re-categorises the runs of the last 8 days.
 - **Game updates (generations, `server/src/builds.ts`).** A build is the SHA-256 of `Assembly-CSharp` plus the mod's `ModInfo.DeterminismVersion`, both sent at start.

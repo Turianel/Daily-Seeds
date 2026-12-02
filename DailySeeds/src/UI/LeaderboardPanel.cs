@@ -17,6 +17,7 @@ namespace DailySeeds.UI
     /// <summary>
     /// Right side of the seeded-run screen: server leaderboard of one period and difficulty with
     /// category tabs (rows show the Steam avatar and persona name), and the player's local results below.
+    /// Clicking a row opens the run's details (mods, layers) over the rows; clicking them closes them.
     /// </summary>
     internal sealed class LeaderboardPanel : MonoBehaviour
     {
@@ -36,6 +37,9 @@ namespace DailySeeds.UI
 
         private static readonly Dictionary<string, Texture2D> Avatars = new Dictionary<string, Texture2D>();
 
+        /// <summary>Run details by run id; a finished run does not change.</summary>
+        private static readonly Dictionary<string, JObject> Details = new Dictionary<string, JObject>();
+
         private readonly Button[] _tabs = new Button[Tabs.Length];
         private readonly TextMeshProUGUI[] _tabTexts = new TextMeshProUGUI[Tabs.Length];
         private readonly Button[] _play = new Button[2];
@@ -44,6 +48,12 @@ namespace DailySeeds.UI
         private readonly List<(RectTransform row, RawImage avatar, TextMeshProUGUI rank, TextMeshProUGUI name, TextMeshProUGUI stats)> _rows =
             new List<(RectTransform, RawImage, TextMeshProUGUI, TextMeshProUGUI, TextMeshProUGUI)>();
         private TextMeshProUGUI _status, _mine;
+        private readonly string[] _rowIds = new string[MaxRows];
+        private readonly string[] _rowRanks = new string[MaxRows];
+        private JArray _entries;
+        private Button _details;
+        private TextMeshProUGUI _detailsText;
+        private string _detailsId;
 
         private int _tab;
         private RunMode _mode;
@@ -91,7 +101,14 @@ namespace DailySeeds.UI
 
             for (int i = 0; i < MaxRows; i++)
             {
-                RectTransform row = UiKit.Rect("Row" + i, area);
+                int index = i;
+                Button rowButton = UiKit.Panel(area, "Row" + i, () => OpenDetails(index), out _);
+                rowButton.gameObject.SetActive(false);
+                ColorBlock rowColors = rowButton.colors;
+                rowColors.normalColor = new Color(0.32f, 0.32f, 0.36f, 0.08f);
+                rowColors.selectedColor = rowColors.normalColor;
+                rowButton.colors = rowColors;
+                RectTransform row = (RectTransform)rowButton.transform;
                 row.anchorMin = new Vector2(0f, 1f);
                 row.anchorMax = new Vector2(1f, 1f);
                 row.pivot = new Vector2(0.5f, 1f);
@@ -118,6 +135,16 @@ namespace DailySeeds.UI
             _status.rectTransform.pivot = new Vector2(0.5f, 1f);
             _status.rectTransform.offsetMin = new Vector2(0f, -(RowsTop + 84f));
             _status.rectTransform.offsetMax = new Vector2(0f, -RowsTop);
+
+            _details = UiKit.Panel(area, "Details", CloseDetails, out _);
+            var details = (RectTransform)_details.transform;
+            details.anchorMin = Vector2.zero;
+            details.anchorMax = Vector2.one;
+            details.offsetMin = new Vector2(0f, 196f);
+            details.offsetMax = new Vector2(0f, -RowsTop);
+            _detailsText = UiKit.FitText(_details.transform, "Text", "", 18f, TextAlignmentOptions.TopLeft);
+            _detailsText.rectTransform.Stretch(12f, 12f, 10f, 10f);
+            _details.gameObject.SetActive(false);
 
             _mine = UiKit.Text(area, "Mine", "", 18f);
             _mine.rectTransform.anchorMin = new Vector2(0f, 0f);
@@ -162,6 +189,7 @@ namespace DailySeeds.UI
             for (int i = 0; i < _tabs.Length; i++) _tabTexts[i].color = i == _tab ? UiKit.Gold : UiKit.Dim;
             for (int i = 0; i < 2; i++) _playTexts[i].color = (i == 1) == _multiplayer ? UiKit.Gold : UiKit.Dim;
             if (!force && key == _shownKey) return;
+            if (key != _shownKey) CloseDetails();
             _shownKey = key;
             _fetchedAt = Time.unscaledTime;
             ShowMine();
@@ -199,17 +227,106 @@ namespace DailySeeds.UI
 
         private void SetRows(JArray entries)
         {
+            _entries = entries;
             for (int i = 0; i < _rows.Count; i++)
             {
                 var (row, avatar, rank, name, stats) = _rows[i];
                 JToken e = entries != null && i < entries.Count ? entries[i] : null;
-                row.gameObject.SetActive(e != null);
+                _rowIds[i] = e?.Value<string>("id");
+                row.gameObject.SetActive(e != null && _detailsId == null);
                 if (e == null) continue;
                 rank.text = "#" + e.Value<int>("rank");
+                _rowRanks[i] = rank.text;
                 name.text = e.Value<string>("persona") ?? "Player";
                 int seconds = e.Value<int?>("gameTime") ?? 0;
                 stats.text = $"<color=#ffc300>{e.Value<int>("score")}</color>  {e.Value<int>("maxDepth")} m  {TimeSpan.FromSeconds(seconds):hh\\:mm\\:ss}  {OutcomeShort(e.Value<string>("outcome"))}";
                 SetAvatar(avatar, e.Value<string>("avatar"));
+            }
+        }
+
+        private void OpenDetails(int index)
+        {
+            string id = _rowIds[index];
+            if (string.IsNullOrEmpty(id) || ServerClient.Instance == null) return;
+            _detailsId = id;
+            foreach (var r in _rows) r.row.gameObject.SetActive(false);
+            _details.gameObject.SetActive(true);
+            string rank = _rowRanks[index];
+            if (Details.TryGetValue(id, out JObject cached))
+            {
+                _detailsText.text = DetailsText(cached, rank);
+                return;
+            }
+            _detailsText.text = "Loading...";
+            ServerClient.Instance.Get("/v1/runs/" + id, res =>
+            {
+                if (this == null || _detailsId != id) return; // closed or replaced meanwhile
+                if (!res.Ok)
+                {
+                    _detailsText.text = (res.Unreachable ? "Leaderboard server unreachable." : "Could not load the run: " + res.Message) +
+                                        "\n<color=#9a9a9a>Click to close.</color>";
+                    return;
+                }
+                Details[id] = res.Body;
+                _detailsText.text = DetailsText(res.Body, rank);
+            });
+        }
+
+        private void CloseDetails()
+        {
+            if (_detailsId == null) return;
+            _detailsId = null;
+            _details.gameObject.SetActive(false);
+            SetRows(_entries);
+        }
+
+        private static string DetailsText(JObject d, string rank)
+        {
+            var sb = new StringBuilder();
+            sb.Append($"<color=#ffc300>{rank}</color> <noparse>{d.Value<string>("persona")}</noparse>   <color=#9a9a9a><size=80%>click to close</size></color>\n");
+            sb.Append($"<color=#ffc300>{d.Value<int>("score")}</color>  {d.Value<int>("maxDepth")} m  " +
+                      $"{TimeSpan.FromSeconds(d.Value<int>("gameTime")):hh\\:mm\\:ss}  {OutcomeShort(d.Value<string>("outcome"))}\n\n");
+
+            sb.Append("<color=#ffc300>MODS</color>\n");
+            var mods = d["mods"] as JArray;
+            if (mods == null || mods.Count == 0) sb.Append("<color=#9a9a9a>none</color>\n");
+            else
+                foreach (JToken m in mods)
+                {
+                    sb.Append("<noparse>").Append(m.Value<string>("name")).Append("</noparse>");
+                    string version = m.Value<string>("version");
+                    if (!string.IsNullOrEmpty(version)) sb.Append(" <color=#9a9a9a><noparse>").Append(version).Append("</noparse></color>");
+                    sb.Append(ModTag(m.Value<string>("category"))).Append('\n');
+                }
+            var options = d["moddedOptions"] as JArray;
+            if (options != null && options.Count > 0)
+                sb.Append("<color=orange>QoL gameplay options: ")
+                  .Append(string.Join(", ", options.Values<string>().Select(o => o.StartsWith("qol.game.", StringComparison.Ordinal) ? o.Substring(9) : o)))
+                  .Append("</color>\n");
+
+            var layers = d["layers"] as JArray;
+            if (layers != null && layers.Count > 0)
+            {
+                sb.Append("\n<color=#ffc300>LAYERS</color>  <color=#9a9a9a><size=80%>reached at</size></color>\n");
+                int n = 0;
+                foreach (JToken l in layers)
+                {
+                    sb.Append($"{l.Value<int>("biome") + 1}: {TimeSpan.FromSeconds(l.Value<int>("gameTime")):hh\\:mm\\:ss}");
+                    sb.Append(++n % 4 == 0 ? "\n" : "    ");
+                }
+            }
+            return sb.ToString().TrimEnd();
+        }
+
+        private static string ModTag(string category)
+        {
+            switch (category)
+            {
+                case "prepared": return "  <color=#80c0ff><size=80%>Prepared</size></color>";
+                case "modded": return "  <color=orange><size=80%>Modded</size></color>";
+                case "banned": return "  <color=#ff6060><size=80%>Banned</size></color>";
+                case "unknown": return "  <color=#9a9a9a><size=80%>not reviewed</size></color>";
+                default: return "";
             }
         }
 

@@ -15,18 +15,21 @@ namespace DailySeeds
     {
         public const string Guid = "dailyseeds.cu";
         public const string Name = "Daily Seeds";
-        public const string Version = "0.1.1";
+        public const string Version = "0.2.0";
 
         /// <summary>
         /// Version of the mod's seeding logic (determinism patches, layer seed formula). Bump it only when a
         /// change makes the same seed produce a different world: the server then treats it like a game
         /// update that changed generation. Interface fixes keep it, so players on older builds are unaffected.
         /// </summary>
-        public const int DeterminismVersion = 1;
+        public const int DeterminismVersion = 3;
     }
 
     [BepInPlugin(ModInfo.Guid, ModInfo.Name, ModInfo.Version)]
     [BepInDependency("CasualtiesMP", BepInDependency.DependencyFlags.SoftDependency)]
+    // QoL Unknown is required for seeded runs (it generates the world), but Daily Seeds still loads without it so
+    // the menu can say so. Soft dependency only to load after it.
+    [BepInDependency(Integrity.QolSeedProbe.Guid, BepInDependency.DependencyFlags.SoftDependency)]
     public sealed class Plugin : BaseUnityPlugin
     {
         internal static ManualLogSource Log;
@@ -60,7 +63,7 @@ namespace DailySeeds
             IgnoreAttemptLimit = Config.Bind("Debug", "IgnoreAttemptLimit", false,
                 "Allow more than one daily attempt per difficulty locally. For testing only: the server still allows one ranked attempt.");
             AllowIncompatibleMods = Config.Bind("Debug", "AllowIncompatibleMods", false,
-                "Let seeded runs start while a mod known to break seeded worlds is installed (e.g. QoL Unknown), to test compatibility. " +
+                "Let seeded runs start while a mod known to break seeded worlds is installed, to test compatibility. " +
                 "Such runs are never ranked: the server marks those mods as banned.");
             DumpEntities = Config.Bind("Debug", "DumpEntities", false,
                 "Write the sorted entity list of every generated layer to BepInEx/DailySeeds for diffing.");

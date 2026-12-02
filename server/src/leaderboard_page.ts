@@ -27,6 +27,19 @@ export const LEADERBOARD_PAGE = `<!doctype html>
   .player img { width: 32px; height: 32px; border-radius: 4px; background: var(--line); }
   .ending { color: var(--gold); }
   .empty { color: var(--dim); text-align: center; padding: 32px; }
+  tr.entry { cursor: pointer; }
+  tr.entry:hover td, tr.entry.open td { background: #1c1c29; }
+  tr.details td { white-space: normal; background: #101018; padding: 14px 18px; }
+  .dgrid { display: flex; flex-wrap: wrap; gap: 12px 40px; }
+  .dgrid > div { min-width: 220px; }
+  .dgrid ul { list-style: none; margin: 6px 0 0; padding: 0; }
+  .dgrid li { padding: 2px 0; }
+  .k { color: var(--gold); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; }
+  .dim { color: var(--dim); }
+  .tag { font-size: 12px; border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; margin-left: 6px; color: var(--dim); }
+  .tag.modded { color: #ffa040; border-color: #6a4520; }
+  .tag.prepared { color: #80c0ff; border-color: #2a4a6a; }
+  .foot { margin-top: 10px; font-size: 13px; }
   footer { color: var(--dim); font-size: 13px; margin-top: 28px; }
 </style></head><body><div class="wrap">
 <h1>DAILY SEEDS</h1>
@@ -41,7 +54,7 @@ export const LEADERBOARD_PAGE = `<!doctype html>
 <div class="note" id="note"></div>
 <div class="tablewrap"><table><thead><tr><th>#</th><th>Player</th><th>Score</th><th>Depth</th><th>Time</th><th>Result</th><th>Character</th></tr></thead>
 <tbody id="rows"></tbody></table></div>
-<footer>Score: 10 per metre of descent, +20000 for finishing layer 10, +2000 for the ending credits, -1 per second of in-game time.</footer>
+<footer>Click a row to see the mods and layers of that run.<br>Score: 10 per metre of descent, +20000 for finishing layer 10, +2000 for the ending credits, -1 per second of in-game time.</footer>
 </div>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -105,10 +118,44 @@ async function load() {
   buttons($('parts'), parts.map((g, i) => ({ g, label: 'Part ' + (i + 1) })), (it) => it.g === d.generation, (it) => { state.generation = String(it.g); load(); });
   $('note').textContent = (parts.length ? 'The game was updated during this period and world generation changed, so the period has several parts. ' : '') + (d.final ? 'Final results.' : 'In progress.');
   $('rows').innerHTML = d.entries.length ? d.entries.map((e) =>
-    '<tr><td class="rank">' + e.rank + '</td><td><div class="player">' + (e.avatar ? '<img src="' + esc(e.avatar) + '" alt="">' : '<img alt="">') + esc(e.persona) + '</div></td>' +
+    '<tr class="entry" data-id="' + esc(e.id) + '"><td class="rank">' + e.rank + '</td><td><div class="player">' + (e.avatar ? '<img src="' + esc(e.avatar) + '" alt="">' : '<img alt="">') + esc(e.persona) + '</div></td>' +
     '<td class="score">' + e.score + '</td><td class="num">' + e.maxDepth + ' m</td><td class="num">' + fmtTime(e.gameTime) + '</td>' +
     '<td class="' + (e.outcome && e.outcome.startsWith('Ending') ? 'ending' : '') + '">' + esc(RESULTS[e.outcome] || e.outcome) + '</td><td>' + esc(CHARS[e.character] ?? '') + '</td></tr>').join('')
     : '<tr><td class="empty" colspan="7">No ranked runs yet.</td></tr>';
+  document.querySelectorAll('tr.entry').forEach((tr) => { tr.onclick = () => toggleDetails(tr); });
+}
+
+// Run details: opened under the clicked row, fetched once per run.
+const detailCache = {};
+const MOD_TAGS = { prepared: 'Prepared', modded: 'Modded', banned: 'Banned', unknown: 'Not reviewed' };
+async function toggleDetails(tr) {
+  const next = tr.nextElementSibling;
+  if (next && next.classList.contains('details')) { next.remove(); tr.classList.remove('open'); return; }
+  tr.classList.add('open');
+  const row = document.createElement('tr');
+  row.className = 'details';
+  row.innerHTML = '<td colspan="7" class="dim">Loading...</td>';
+  tr.after(row);
+  const id = tr.dataset.id;
+  try {
+    if (!detailCache[id]) {
+      const d = await (await fetch('/v1/runs/' + encodeURIComponent(id))).json();
+      if (d.error) throw new Error(d.message || d.error);
+      detailCache[id] = d;
+    }
+    row.firstElementChild.className = '';
+    row.firstElementChild.innerHTML = detailsHtml(detailCache[id]);
+  } catch (e) { row.firstElementChild.textContent = 'Could not load the run details.'; }
+}
+function detailsHtml(d) {
+  const mods = d.mods.map((m) => '<li>' + esc(m.name) + (m.version ? ' <span class="dim">' + esc(m.version) + '</span>' : '') +
+    (MOD_TAGS[m.category] ? '<span class="tag ' + esc(m.category) + '">' + MOD_TAGS[m.category] + '</span>' : '') + '</li>').join('');
+  const opts = (d.moddedOptions || []).map((o) => o.startsWith('qol.game.') ? o.slice(9) : o);
+  const layers = d.layers.map((l) => '<li>Layer ' + (l.biome + 1) + ' <span class="dim">reached at ' + fmtTime(l.gameTime) + '</span></li>').join('');
+  return '<div class="dgrid"><div><div class="k">Mods</div><ul>' + (mods || '<li class="dim">none</li>') + '</ul>' +
+    (opts.length ? '<div class="foot"><span class="k">QoL gameplay options</span><br>' + esc(opts.join(', ')) + '</div>' : '') + '</div>' +
+    '<div><div class="k">Layers</div><ul>' + (layers || '<li class="dim">none</li>') + '</ul></div></div>' +
+    '<div class="foot dim">Daily Seeds ' + esc(d.modVersion || '?') + ', game ' + esc(d.gameVersion || '?') + '</div>';
 }
 init();
 </script></body></html>`;

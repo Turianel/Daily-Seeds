@@ -14,11 +14,8 @@ namespace DailySeeds.Integrity
     {
         private static readonly (string[] guids, string name, bool singlePlayerOnly, string reason)[] Known =
         {
-            // QoL Unknown: "qol_unknown" is its registered GUID (BepInEx chainloader cache); "qolunknown" is what
-            // CUCoreLib checks. Tested 2026-11-30 (QOL_COMPATIBILITY.md): in single player it changes world
-            // generation even with its own seed inactive; with Together the world equals the no-QoL reference.
-            (new[] { "org.bepinex.plugins.qol_unknown", "org.bepinex.plugins.qolunknown" }, "QoL Unknown", true,
-                "it changes world generation in single player (multiplayer runs through Casualties Together are fine)")
+            // Empty for now. QoL Unknown was listed here until Daily Seeds made it a requirement
+            // (QOL_COMPATIBILITY.md): the world seed is handed to QoL and QoL generates the world.
         };
 
         /// <summary>Human-readable reasons for every incompatible mod that is loaded.</summary>

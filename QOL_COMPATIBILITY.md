@@ -1,10 +1,8 @@
 # QoL Unknown compatibility — investigation notes
 
-**Status (2026-11-30):** no single-player solution. Direct launch (`Debug.DirectLaunch`) avoids QoL's random
-seed, but QoL still changes generation (experiment 3). In multiplayer (Casualties Together) QoL has no effect
-on generation. QoL Unknown is still listed as incompatible in `Integrity/IncompatibleMods.cs`.
-`Integrity/QolSeedProbe.cs` reads QoL's seed state (read-only, the fields CUCoreLib reads) on every layer and
-flags the run when it is active.
+**Status (2026-12-03): QoL Unknown is required.** Daily Seeds hands its world seed to QoL and QoL generates every
+seeded world, in single player and multiplayer (determinism version 3). Without QoL, seeded runs do not start (client
+and server). With its default options QoL counts as Vanilla. Sections below "Decision" are the history.
 
 ## Problem
 
@@ -27,6 +25,37 @@ This overrides the Daily Seeds seed: two attempts on the same Daily Seeds seed g
 - QoL Unknown's DLL must **not** be decompiled or read. Only public sources are used: its README,
   BepInEx log output, the in-game settings store, CUCoreLib's source, and Casualties Together's source.
 - QoL has no public API to disable or set its seed. An issue was filed with the author; no reply so far.
+
+## Decision (2026-12-03)
+
+- **Why not reproduce QoL's scheme:** version 2 reproduced it without QoL, after Dune's LeaderboardMod
+  (https://github.com/Jyan-sei/LeaderboardMod). Tests on 2026-12-01 (seed `test1`, Weekly Relaxed) showed QoL 1.1.5
+  builds worlds differently: the worlds split by the end of `WorldGenerateStructures`, QoL adds a
+  `ScaleStructureCounts` stage, and trader pods differed. Dune's mirror follows an older QoL. The current scheme is not
+  public, so a reproduction cannot be kept in sync. `Determinism/QolSeedScheme.cs` was removed.
+- **What Daily Seeds does now:**
+  - `RunStarter.CanStart` refuses without QoL ("QoL Unknown is required"); the server refuses `/v1/runs/start`
+    without `org.bepinex.plugins.qol_unknown` in the plugin list (`required_mod_missing`).
+  - `RunStarter.Arm`: before `StartRun`, `QoL_Unknown.SeedManager.SetSeed(string)` gets the world seed
+    (`SeedMath.ToWorldSeed(runSeed)`, a positive non-zero int); `IsSeeded` and `CurrentSeed` are checked. If QoL
+    refuses, the run does not start. Same in multiplayer: Together loads the world later and QoL keeps the seed.
+  - Every layer: QoL must report our world seed, else the run is flagged `SeedOverriddenByMod`.
+  - Kept: `SeededCoroutine` (starts from the state QoL's stage prefixes set), `StartMethodSeeder`, seasonal events
+    by period date, `ForeignSeedWatcher`, QoL gameplay options (Modded / unranked).
+  - Server: QoL is `vanilla` in the mod registry (migration `0006_qol_required.sql`).
+- **Risk:** a QoL update that changes its scheme changes the worlds. The game-build check does not catch it; the
+  fingerprints do. Then bump `DeterminismVersion` or pin the QoL version.
+
+### Test results (2026-12-03, Weekly Relaxed, seed `d549d5041f784a7c`)
+
+1. Single player, same seed twice: equal `blocks` (`389971de2b3ce73b`). Passed.
+2. Mid-layer saves: QoL writes its own save file, and loading it always starts an ordinary (unseeded) run. Daily Seeds
+   only resumes its own layer-transition saves, so a QoL save cannot continue a seeded run: no save-abuse path.
+3. Multiplayer (Together), same seed twice: equal `blocks` (`3bb9de973aa36141`). Passed; differs from single player,
+   which is fine (separate boards).
+4. Without QoL: the start is blocked with "QoL Unknown is required". Passed.
+5. In multiplayer, Together shows the vanilla character screen, where QoL adds a seed field. It is empty by default;
+   left empty, it changes nothing. A seed typed there would be caught by the per-layer check (run unranked).
 
 ## What the public sources say
 
@@ -119,26 +148,10 @@ Comforts Unknown: Performance, Safe Spawn Fix.
 **Consequence:** QoL can be allowed in multiplayer (Together) runs, but stays incompatible in single player
 until QoL offers a way to leave generation alone.
 
-## Current code state
-
-| File | State |
-|---|---|
-| `Integrity/IncompatibleMods.cs` | QoL (GUID `org.bepinex.plugins.qol_unknown`, also `qolunknown` and the plugin name) blocks seeded runs only while Casualties Together is **not** installed |
-| `Integrity/QolSeedProbe.cs` | reads `SeedManager.IsSeeded` / `CurrentSeed` on every layer; when seeded, the run is flagged (`SeedOverriddenByMod`, NOT SEEDED) and a fresh online run is cancelled |
-| `Integrity/ForeignSeedWatcher.cs` | kept: flags the run when QoL logs `Random seeded run started` |
-| `UI/DebugCommands.cs` | `dr qol`: QoL settings and seed state |
-| Direct launch, `CleanWorldgen` | removed (did not help; see experiments 1-3) |
-
-Server: QoL must be set from `banned` to `vanilla` in `/admin`, otherwise multiplayer runs with QoL stay unranked.
-Its gameplay options still move a run to Modded through `QolOptions`.
-
 ## Open items
 
-1. ~~Multiplayer check~~ done (2026-11-30): Together + QoL, save and Continue: layer 0 `72bd33dd135d598b`, layer 1
-   `294064ecf5f0e786`, `seeded=False` on both. Identical to the no-QoL reference.
-2. Single player needs the QoL author: a way to turn off its generation patches (including `ScaleStructureCounts`)
-   and its seeding during a seeded run. Turning off its Safe spawn option does not help (tested: still `0386fded…`).
-3. Separately: make the entity fingerprint stable (it varies even without mods).
+1. Apply migration 0006 on the server (`npm run db:migrate:remote`) and deploy.
+2. Separately: make the entity fingerprint stable (it varies even without mods).
 
 ## For the QoL Unknown author
 

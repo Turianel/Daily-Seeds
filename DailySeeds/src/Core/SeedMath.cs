@@ -53,6 +53,16 @@ namespace DailySeeds.Core
             return unchecked((int)(seed ^ (seed >> 32)));
         }
 
+        /// <summary>
+        /// The world seed handed to QoL Unknown: a positive, non-zero int, because QoL takes
+        /// the seed as text and 0 means "no seed".
+        /// </summary>
+        public static int ToWorldSeed(ulong runSeed)
+        {
+            int s = ToUnitySeed(SplitMix64(runSeed)) & int.MaxValue;
+            return s == 0 ? 1 : s;
+        }
+
         public static string ToHex(ulong value)
         {
             return value.ToString("x16");

@@ -40,6 +40,10 @@ Changing `SEED_SECRET` later changes every seed, so do not change it while a per
 - game builds: a pending build is decided as the same generation or a new one; also the minimum mod version;
 - the runs of a period, picked from a list (hide a run, ban a player).
 
+Rating (not live): `GET /v1/admin/rating/preview?period=<id>` shows the points a period would award;
+`POST /v1/admin/rating/award?period=<id>` writes them. The hourly cron awards closed periods only after the
+setting `rating_enabled` is set to `1` (`PUT /v1/admin/settings/rating_enabled`).
+
 Every admin action uses the `/v1/admin/*` API with `Authorization: Bearer <ADMIN_TOKEN>`, so it can
 also be scripted with curl.
 

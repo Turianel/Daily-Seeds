@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0 (public alpha)
+
+- **QoL Unknown is now required.** It generates the seeded world from the Daily Seeds seed, in single player and multiplayer, and its mid-layer saves keep working. With its default options runs stay Vanilla. Thanks to Dune (LeaderboardMod) for the approach.
+- Worlds changed for every seed (determinism version 3).
+- Click a leaderboard row (in game or on the site) to see the run's mods and when each layer was reached.
+- QoL Unknown options safespawn, autosaveonexit, deleteautosaveondeath, besttoolefficiency and additionalrecipes no longer put a run in Modded. Skill allocation counts only when a starting STR / RES / INT value is entered.
+- Server: groundwork for a player rating (points for period leaders), not active yet.
+
 ## 0.1.1
 
 - QoL Unknown works in multiplayer (Casualties: Together). Single player is still blocked.

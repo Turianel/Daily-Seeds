@@ -30,6 +30,14 @@ export function score(r: ScoreInput): number {
   return Math.max(0, s);
 }
 
+/** Mods every seeded run needs: QoL Unknown generates the world from the run seed. */
+export const REQUIRED_MODS: { guid: string; name: string }[] = [{ guid: "org.bepinex.plugins.qol_unknown", name: "QoL Unknown" }];
+
+/** Names of the required mods missing from a plugin list. */
+export function missingRequired(plugins: PluginInfo[]): string[] {
+  return REQUIRED_MODS.filter(r => !plugins.some(p => p.guid === r.guid)).map(r => r.name);
+}
+
 export type ModCategory = "vanilla" | "prepared" | "modded" | "banned";
 export interface PluginInfo {
   guid: string;

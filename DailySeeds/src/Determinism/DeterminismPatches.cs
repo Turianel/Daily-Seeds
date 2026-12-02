@@ -11,17 +11,10 @@ namespace DailySeeds.Determinism
     internal static class DeterminismPatches
     {
         /// <summary>
-        /// Seeds the per-scene randomness (sky colour, rain, first earthquake delay). Called from the
-        /// WorldGeneration.Start prefix in RunPatches, right after the seeded run is activated.
-        /// </summary>
-        public static void SeedSceneStart()
-        {
-            Random.InitState(SeedMath.ToUnitySeed(SeedMath.Mix(RunContext.RunSeed, "scene-start")));
-        }
-
-        /// <summary>
-        /// Every layer is produced by one GenerateWorld coroutine. Its seed depends only on the run
-        /// seed and the layer's position in the run, so loading a save regenerates the same layer.
+        /// Every layer is produced by one GenerateWorld coroutine. QoL Unknown generates the world from the run's
+        /// world seed (handed to it at StartRun). The Daily Seeds layer seed derived here only seeds the
+        /// Start() rolls (StartMethodSeeder) and labels the fingerprint; it depends on the run seed and the
+        /// layer's position, so loading a save gives the same values.
         /// </summary>
         [HarmonyPatch(typeof(WorldGeneration), "GenerateWorld")]
         [HarmonyPostfix]
@@ -36,15 +29,21 @@ namespace DailySeeds.Determinism
             StartMethodSeeder.ResetOrdinals();
 
             DebugLog.Info($"Generating layer {w.biomeDepth} (traveled {w.totalTraveled}, loops {w.endlessLoops}) with seed {SeedMath.ToHex(layerSeed)}");
-            if (Integrity.QolSeedProbe.TryRead(out bool qolSeeded, out long qolSeed))
-            {
-                DebugLog.Info($"QoL Unknown seed state: seeded={qolSeeded}, seed={qolSeed}");
-                RunRecord r = RunContext.Current;
-                if (qolSeeded && !r.Integrity.SeedOverriddenByMod)
-                    Run.RunPatches.MarkForeignSeed(r, $"QoL Unknown seeded run active on layer {w.biomeDepth} (seed {qolSeed})",
-                        cancelOnServer: r.Layers.Count == 0 && r.SaveLoads == 0);
-            }
-            __result = new SeededCoroutine(__result, SeedMath.ToUnitySeed(layerSeed), new LayerObserver(w, layerSeed));
+            // QoL must be on our world seed on every layer (set at StartRun, restored by QoL when a save is loaded).
+            bool readable = Integrity.QolSeedProbe.TryRead(out bool qolSeeded, out long qolSeed);
+            DebugLog.Info(readable
+                ? $"QoL Unknown seed state: seeded={qolSeeded}, seed={qolSeed} (expected {RunContext.WorldSeed})"
+                : "QoL Unknown seed state: not readable");
+            RunRecord r = RunContext.Current;
+            if (!(readable && qolSeeded && qolSeed == RunContext.WorldSeed) && !r.Integrity.SeedOverriddenByMod)
+                Run.RunPatches.MarkForeignSeed(r,
+                    readable
+                        ? $"QoL Unknown is not on the world seed on layer {w.biomeDepth} (seeded={qolSeeded}, seed {qolSeed})"
+                        : $"QoL Unknown is not loaded on layer {w.biomeDepth}",
+                    cancelOnServer: r.Layers.Count == 0 && r.SaveLoads == 0);
+            // QoL's stage prefixes have already seeded Random for this layer: the wrapper
+            // starts from that state and keeps the generation stream apart from other scripts between frames.
+            __result = new SeededCoroutine(__result, new LayerObserver(w, layerSeed));
         }
 
         /// <summary>

@@ -175,15 +175,6 @@ namespace DailySeeds.Run
             if (record.Mode == RunMode.Daily) DebugLog.Verbose($"  daily attempt {record.PeriodId}/{record.Difficulty} consumed");
         }
 
-        /// <summary>Seeds the per-scene randomness before the game uses it (sky, rain, first earthquake).</summary>
-        [HarmonyPatch(typeof(WorldGeneration), "Start")]
-        [HarmonyPrefix]
-        [HarmonyPriority(Priority.First)]
-        private static void WorldStartPrefix()
-        {
-            if (RunContext.Active) DeterminismPatches.SeedSceneStart();
-        }
-
         /// <summary>The vanilla "save and exit" at the end of a layer.</summary>
         [HarmonyPatch(typeof(WorldGeneration), nameof(WorldGeneration.SaveAndExit))]
         [HarmonyPrefix]

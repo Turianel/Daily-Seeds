@@ -26,7 +26,7 @@ export const ADMIN_PAGE = `<!doctype html>
 <h2>Game builds</h2>
 <p class="dim">A new game build is decided by comparing its first layer with the current build (same seed, same tiles = minor patch). If there is nothing to compare yet it stays pending (its runs are hidden from boards); decide it here. "New generation" closes the running boards and starts new ones with fresh Daily attempts.</p>
 <div class="wrap"><table id="builds"></table></div>
-<p>Minimum mod version for ranked runs <input id="minmod" placeholder="e.g. 0.1.0" size="10"> <button onclick="saveMinMod()">Save</button> <span class="dim">empty = any</span></p>
+<p>Minimum mod version for ranked runs <input id="minmod" placeholder="e.g. 0.1.0" size="10"> <button onclick="saveMinMod()">Save</button> <span class="dim">empty = any</span> <span id="minmodmsg"></span></p>
 
 <h2>Runs</h2>
 <p>Period <select id="period" onchange="runs()"></select> <button onclick="runs()">Reload</button>
@@ -47,8 +47,10 @@ async function call(method, path, body) {
   return j;
 }
 const cats = ['vanilla', 'prepared', 'modded', 'banned'];
+// cur = null: an unknown mod, the list starts on a placeholder so any category (also modded) can be picked.
 function select(guid, name, cur, note) {
   return '<select onchange="putMod(' + esc(JSON.stringify(guid)) + ',' + esc(JSON.stringify(name)) + ',this.value,' + esc(JSON.stringify(note || '')) + ')">' +
+    (cur === null ? '<option value="" selected disabled>classify...</option>' : '') +
     cats.map((c) => '<option' + (c === cur ? ' selected' : '') + '>' + c + '</option>').join('') + '</select>';
 }
 async function putMod(guid, name, category, note) {
@@ -64,7 +66,7 @@ async function load() {
     '</td><td><button onclick="delMod(' + esc(JSON.stringify(m.guid)) + ')">remove</button></td></tr>').join('');
   const seen = await call('GET', '/mods/seen');
   $('seen').innerHTML = '<tr><th>GUID</th><th>Name</th><th>Players</th><th>Classify</th></tr>' + (seen.length ? seen.map((m) =>
-    '<tr><td>' + esc(m.guid) + '</td><td>' + esc(m.name) + '</td><td>' + m.players + '</td><td>' + select(m.guid, m.name || m.guid, 'modded', '') + '</td></tr>').join('')
+    '<tr><td>' + esc(m.guid) + '</td><td>' + esc(m.name) + '</td><td>' + m.players + '</td><td>' + select(m.guid, m.name || m.guid, null, '') + '</td></tr>').join('')
     : '<tr><td class="dim" colspan="4">none</td></tr>');
   await builds();
   await periods();
@@ -96,7 +98,12 @@ async function decideBuild(btn, key, verdict) {
   const r = await call('POST', '/builds/' + key + '/decide', { verdict });
   msg('build decided, generation ' + r.generation); builds();
 }
-async function saveMinMod() { await call('PUT', '/settings/min_mod_version', { value: $('minmod').value.trim() }); msg('saved'); }
+async function saveMinMod() {
+  const v = $('minmod').value.trim();
+  $('minmodmsg').textContent = 'saving...';
+  try { await call('PUT', '/settings/min_mod_version', { value: v }); } catch (e) { $('minmodmsg').textContent = 'not saved'; return; }
+  $('minmodmsg').textContent = 'saved: ' + (v || 'any version'); msg('minimum mod version: ' + (v || 'any'));
+}
 async function runs() {
   const p = $('period').value;
   const rows = await call('GET', '/runs' + (p ? '?period=' + encodeURIComponent(p) : ''));

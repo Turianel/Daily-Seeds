@@ -21,6 +21,13 @@ namespace DailySeeds.Core
         /// <summary>Seed of the layer currently being generated or played.</summary>
         public static ulong LayerSeed { get; set; }
 
+        /// <summary>Seed handed to QoL Unknown for this run; QoL generates every layer from it.</summary>
+        public static int WorldSeed { get; private set; }
+
+        /// <summary>The world seed of a run record (RunSeed is stored as hex).</summary>
+        public static int WorldSeedOf(RunRecord record) =>
+            SeedMath.ToWorldSeed(ulong.Parse(record.RunSeed, System.Globalization.NumberStyles.HexNumber));
+
         /// <summary>True after SaveSystem.SaveGame: the next return to menu suspends instead of abandoning.</summary>
         public static bool Suspending { get; set; }
 
@@ -42,6 +49,7 @@ namespace DailySeeds.Core
             Current = record;
             RunSeed = ulong.Parse(record.RunSeed, System.Globalization.NumberStyles.HexNumber);
             LayerSeed = RunSeed;
+            WorldSeed = SeedMath.ToWorldSeed(RunSeed);
             Suspending = false;
             ExitSaveRequested = false;
             InWorld = false;
@@ -65,6 +73,7 @@ namespace DailySeeds.Core
             Current = null;
             RunSeed = 0;
             LayerSeed = 0;
+            WorldSeed = 0;
             Suspending = false;
             ExitSaveRequested = false;
             InWorld = false;

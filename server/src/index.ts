@@ -3,11 +3,13 @@
 
 import { DIFFICULTIES, isDifficulty, Mode, Period, periodAt, periodById } from "./periods.ts";
 import { layerSeed, runSeed } from "./seedmath.ts";
-import { categorise, ModCategory, Outcome, OUTCOMES, PluginInfo, score } from "./score.ts";
+import { categorise, missingRequired, ModCategory, Outcome, OUTCOMES, PluginInfo, score } from "./score.ts";
 import { authenticateTicket, playerSummary } from "./steam.ts";
 import { ADMIN_PAGE } from "./admin_page.ts";
 import { LEADERBOARD_PAGE } from "./leaderboard_page.ts";
 import { checkEvidence, currentGeneration, decide, resolveBuild, versionAtLeast } from "./builds.ts";
+import { boardRows } from "./boards.ts";
+import { awardClosedPeriods, awardPeriod, computeAwards } from "./rating.ts";
 
 export interface Env {
   DB: D1Database;
@@ -48,6 +50,7 @@ export default {
 
   async scheduled(_event: ScheduledController, env: Env): Promise<void> {
     await finaliseExpired(env, Date.now());
+    if ((await getSetting(env, "rating_enabled")) === "1") await awardClosedPeriods(env.DB, Date.now(), graceMs(env));
   },
 };
 
@@ -62,6 +65,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   if (method === "GET" && (path === "/" || path === "/leaderboard"))
     return new Response(LEADERBOARD_PAGE, { headers: { "content-type": "text/html; charset=utf-8" } });
   if (method === "GET" && path === "/v1/leaderboard") return leaderboard(env, url);
+  if (method === "GET" && (m = /^\/v1\/runs\/([0-9a-f]{32})$/.exec(path))) return runDetails(env, m[1]);
   if (method === "POST" && path === "/v1/runs/start") return startRun(env, ctx, await body(req));
   if (method === "POST" && (m = /^\/v1\/runs\/([0-9a-f]{32})\/(layer|finish|cancel)$/.exec(path))) {
     const data = await body(req);
@@ -144,6 +148,10 @@ async function startRun(env: Env, ctx: ExecutionContext, data: any): Promise<Res
   if (!gameHash) throw new HttpError(426, "outdated_mod", "The game build could not be identified. Update Daily Seeds to play ranked.");
   const determinism = Math.trunc(num(data.determinism, 1));
 
+  const startPlugins = plugins(data.plugins);
+  const missing = missingRequired(startPlugins);
+  if (missing.length > 0) throw new HttpError(409, "required_mod_missing", `Seeded runs need ${missing.join(", ")}. Install it to play.`);
+
   // Identity.
   let steamId: string;
   let verified: boolean;
@@ -182,7 +190,6 @@ async function startRun(env: Env, ctx: ExecutionContext, data: any): Promise<Res
 
   // A new generation gets new seeds, so nothing scouted on the old game version carries over.
   const seed = await runSeed(env.SEED_SECRET, generation > 1 ? `${period.id}#g${generation}` : period.id, difficulty);
-  const startPlugins = plugins(data.plugins);
   const startCategory = categorise(startPlugins, !!data.multiplayer, await registry(env), options(data.moddedOptions));
   const id = randomHex(16);
   const token = randomHex(24);
@@ -456,16 +463,7 @@ async function leaderboard(env: Env, url: URL): Promise<Response> {
   const generation = gens.includes(asked) ? asked : gens.length > 0 ? gens[gens.length - 1] : current;
 
   // Best run per player (Weekly allows many attempts; Daily has one per difficulty anyway).
-  const rows = await env.DB.prepare(
-    `SELECT * FROM (
-       SELECT r.score, r.max_depth, r.game_time, r.outcome, r.character, r.finished_at, r.multiplayer, p.persona, p.avatar,
-              ROW_NUMBER() OVER (PARTITION BY r.steam_id ORDER BY r.score DESC, r.finished_at ASC) AS best
-       FROM runs r JOIN players p ON p.steam_id = r.steam_id
-       LEFT JOIN builds b ON b.build_key = r.build_key
-       WHERE r.period_id = ? AND r.multiplayer = ? AND r.difficulty = ? AND r.generation = ? AND r.category = ? AND r.ranked = 1 AND r.hidden = 0
-         AND p.banned = 0 AND r.status IN ('finished', 'abandoned') AND (b.status IS NULL OR b.status <> 'pending'))
-     WHERE best = 1 ORDER BY score DESC, finished_at ASC LIMIT ?`
-  ).bind(period.id, multiplayer, difficulty, generation, category, limit).all<any>();
+  const rows = await boardRows(env.DB, { periodId: period.id, multiplayer, category, difficulty, generation }, limit);
 
   return json({
     periodId: period.id,
@@ -475,8 +473,9 @@ async function leaderboard(env: Env, url: URL): Promise<Response> {
     generation,
     parts: gens.length > 1 ? gens : [],
     final: Date.now() > period.end + graceMs(env) || generation < current,
-    entries: rows.results.map((r, i) => ({
+    entries: rows.map((r, i) => ({
       rank: i + 1,
+      id: r.id,
       persona: r.persona ?? "Player",
       avatar: r.avatar ?? "",
       score: r.score,
@@ -486,6 +485,50 @@ async function leaderboard(env: Env, url: URL): Promise<Response> {
       character: r.character,
       finishedAt: r.finished_at,
     })),
+  });
+}
+
+/**
+ * Public details of a finished run, opened from a leaderboard row: the mods it used and per-layer progress.
+ * New facts about a run go here (not into the leaderboard list), so the boards stay small.
+ */
+async function runDetails(env: Env, id: string): Promise<Response> {
+  const r = await env.DB.prepare(
+    `SELECT r.mode, r.period_id, r.difficulty, r.category, r.multiplayer, r.character, r.outcome, r.score, r.max_depth, r.deepest_biome,
+            r.game_time, r.ranked, r.plugins, r.modded_options, r.mod_version, r.game_version, r.finished_at, p.persona, p.avatar
+     FROM runs r JOIN players p ON p.steam_id = r.steam_id
+     WHERE r.id = ? AND r.hidden = 0 AND p.banned = 0 AND r.status IN ('finished', 'abandoned')`
+  ).bind(id).first<any>();
+  if (!r) throw new HttpError(404, "not_found");
+  const reg = await registry(env);
+  const mods = (JSON.parse(r.plugins || "[]") as PluginInfo[])
+    .map((p) => ({ name: p.name || p.guid, version: p.version ?? "", category: reg.get(p.guid) ?? "unknown" }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const layers = (await env.DB.prepare("SELECT biome_depth, game_time, max_depth FROM layers WHERE run_id = ? ORDER BY idx").bind(id)
+    .all<{ biome_depth: number; game_time: number; max_depth: number }>()).results
+    .map((l) => ({ biome: l.biome_depth, gameTime: Math.floor(l.game_time), maxDepth: Math.floor(l.max_depth) }));
+  return json({
+    id,
+    persona: r.persona ?? "Player",
+    avatar: r.avatar ?? "",
+    mode: r.mode,
+    periodId: r.period_id,
+    difficulty: r.difficulty,
+    category: r.category,
+    multiplayer: !!r.multiplayer,
+    ranked: !!r.ranked,
+    character: r.character,
+    outcome: r.outcome,
+    score: r.score,
+    maxDepth: Math.floor(r.max_depth ?? 0),
+    deepestBiome: r.deepest_biome,
+    gameTime: Math.floor(r.game_time ?? 0),
+    finishedAt: r.finished_at,
+    modVersion: r.mod_version,
+    gameVersion: r.game_version,
+    mods,
+    moddedOptions: JSON.parse(r.modded_options || "[]"),
+    layers,
   });
 }
 
@@ -572,6 +615,17 @@ async function admin(env: Env, req: Request, path: string, url: URL): Promise<Re
     await env.DB.prepare("UPDATE players SET banned = ? WHERE steam_id = ?").bind(d.banned === false ? 0 : 1, m[1]).run();
     return json({ ok: true });
   }
+  // Rating groundwork: preview the awards of a period, or write them now (also while rating_enabled is off).
+  if (method === "GET" && path === "/rating/preview") {
+    const id = url.searchParams.get("period") ?? "";
+    if (!periodById(id)) throw new HttpError(400, "bad_period");
+    return json(await computeAwards(env.DB, id));
+  }
+  if (method === "POST" && path === "/rating/award") {
+    const id = url.searchParams.get("period") ?? "";
+    if (!periodById(id)) throw new HttpError(400, "bad_period");
+    return json({ awarded: await awardPeriod(env.DB, id, Date.now()) });
+  }
   if (method === "POST" && path === "/finalise") return json({ finalised: await finaliseExpired(env, Date.now()) });
   if (method === "GET" && path === "/periods") {
     const rows = await env.DB.prepare(
@@ -597,10 +651,10 @@ async function admin(env: Env, req: Request, path: string, url: URL): Promise<Re
     return json((await env.DB.prepare("SELECT key, value FROM settings").all()).results);
   }
   if (method === "PUT" && (m = /^\/settings\/([a-z_]+)$/.exec(path))) {
-    if (!["min_mod_version"].includes(m[1])) throw new HttpError(400, "unknown_setting");
+    if (!["min_mod_version", "rating_enabled"].includes(m[1])) throw new HttpError(400, "unknown_setting");
     const d = await body(req);
     const value = str(d.value, 40) ?? "";
-    if (value && !/^\d+(\.\d+){0,3}$/.test(value)) throw new HttpError(400, "bad_value");
+    if (m[1] === "rating_enabled" ? !["", "0", "1"].includes(value) : value && !/^\d+(\.\d+){0,3}$/.test(value)) throw new HttpError(400, "bad_value");
     await env.DB.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").bind(m[1], value).run();
     return json({ ok: true });
   }

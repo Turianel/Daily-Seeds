@@ -14,13 +14,18 @@ Each difficulty preset (Tough, Relaxed, Paradise, Desolate, Unchipped, Endless) 
 
 Public leaderboard: <https://dailyseeds.dailyseeds-server.workers.dev/leaderboard>
 
-> **Status: 0.1.0, early test build.** Expect bugs, and leaderboards may be reset while testing. Please report problems in [Issues](../../issues) and attach `BepInEx/LogOutput.log`.
+> **Status: public alpha.** Expect bugs, and leaderboards may be reset while testing. Please report problems in [Issues](../../issues) and attach `BepInEx/LogOutput.log`.
 
 ## Installation
 
+**With a mod manager (Thunderstore / r2modman):** install Daily Seeds; BepInEx and QoL Unknown come with it.
+
+**By hand (GitHub or Nexus Mods):**
+
 1. Install [BepInEx 5](https://github.com/BepInEx/BepInEx/releases) (x64, Mono) in the game folder.
-2. Download `DailySeeds-<version>.zip` from [Releases](../../releases).
-3. Extract it into `Casualties Unknown/BepInEx/plugins/`, so you get `BepInEx/plugins/DailySeeds/DailySeeds.dll`.
+2. Install **QoL Unknown**. It is required: it generates the seeded world.
+3. Download [`DailySeeds.zip`](../../releases/latest/download/DailySeeds.zip) (latest release; older ones are in [Releases](../../releases)).
+4. Extract it into `Casualties Unknown/BepInEx/plugins/`, so you get `BepInEx/plugins/DailySeeds/DailySeeds.dll`.
 
 You need the Steam version of the game, because the leaderboard signs you in with Steam. Without a connection you can still play offline, but those runs are not ranked.
 
@@ -74,7 +79,7 @@ A run is **not ranked** in any of these cases:
 
 The game has no seeds of its own. Daily Seeds makes world generation deterministic:
 
-- **Generation.** Each layer is generated from a seed. That seed comes from the run seed and the layer position.
+- **Generation.** QoL Unknown generates each layer from the run's world seed, which Daily Seeds hands to it.
 - **Spawned objects.** Objects that roll their contents on spawn (corpses, loot and so on) use the same per-layer seed.
 - **Run seed.** The server hands out the run seed for each period and difficulty.
 
@@ -104,7 +109,7 @@ Nothing else is collected.
 | CUCoreLib | Fine (Vanilla) |
 | Safe Spawn Fix | Fine (Vanilla) |
 | Casualties: Prepared, Starter Kits | Prepared boards |
-| QoL Unknown | **Multiplayer only for now.** In single player it changes world generation, so solo seeded runs cannot start while it is installed. Hope to fix this asap |
+| QoL Unknown | **Required.** It generates the seeded world. Default options stay Vanilla; its gameplay options mean Modded |
 | Other gameplay mods | Modded boards |
 
 ### For mod authors
@@ -124,14 +129,13 @@ Requirements: .NET SDK and the game installed. The game folder is detected autom
 
 ```
 dotnet build DailySeeds                           # Debug, copied into BepInEx/plugins/DailySeeds
-python release/release.py 0.1.0 --dry-run         # Release zip in release/out/
+python release/release.py 0.2.0 --dry-run         # Release zips in release/out/
 ```
 
 Server: see [`server/README.md`](server/README.md).
 
 ## TODO
 
-- [ ] **QoL Unknown in single player** ([notes](QOL_COMPATIBILITY.md)).
 - [ ] **Menu art**: a proper sprite for the seeded-runs sign (`assets/menu_button.png`) and a mod icon.
 - [ ] **Menu style**: virtual-simulation terminal look.
 - [ ] **More testing**:
@@ -140,7 +144,7 @@ Server: see [`server/README.md`](server/README.md).
   - result delivery after connection loss;
   - game-update handling.
 - [ ] **Prepared rules**: shared loadout rules per period for loadout mods ([`LOADOUT_CONTRACT.md`](LOADOUT_CONTRACT.md), after 1.0).
-- [ ] **Publishing**: Thunderstore and Nexus Mods packages.
+- [x] **Publishing**: Thunderstore and Nexus Mods packages (`release/release.py`, `.github/workflows/publish.yml`).
 - [ ] **1.0 release.**
 - [ ] **further updates and events**
 
