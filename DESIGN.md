@@ -18,7 +18,7 @@ many frames while other scripts also consume `Random`.
 
 | Mechanism | Where |
 |---|---|
-| **QoL Unknown generates the world** (required). World seed = `ToWorldSeed(runSeed)` (positive int), handed to `SeedManager.SetSeed` before `StartRun`, in single player and multiplayer. See QOL_COMPATIBILITY.md | `Integrity/QolSeedProbe.cs`, `RunStarter.Arm` |
+| **QoL Unknown generates the world** (required). World seed = `ToWorldSeed(runSeed)` (positive int), handed to `SeedManager.SetSeed` before `StartRun`, in single player and multiplayer | `Integrity/QolSeedProbe.cs`, `RunStarter.Arm` |
 | `GenerateWorld()` result wrapped in `SeededCoroutine`: starts from the state QoL's stage prefixes set, private `Random.State` swapped in around every `MoveNext`, nested IEnumerators flattened | `Determinism/SeededCoroutine.cs`, `DeterminismPatches.cs` |
 | Daily Seeds layer seed = `Mix(runSeed, biomeDepth, totalTraveled, endlessLoops, isMercRun)`: seeds the `Start()` rolls below and labels the fingerprint | `DeterminismPatches.GenerateWorldPostfix` |
 | Every `void Start()` of game MonoBehaviours runs on a stream seeded by (layer seed, type, 0.5-unit cell, ordinal). This covers loot rolled in `Start` (e.g. `CorpseScript`) | `Determinism/StartMethodSeeder.cs` |
@@ -44,7 +44,7 @@ stage hashes are meant to catch this.
 
 ### QoL Unknown and incompatible mods
 
-QoL Unknown is required since determinism version 3 (2026-12-03): see QOL_COMPATIBILITY.md. Without it `RunStarter.CanStart` refuses, and the server refuses `/v1/runs/start` (`REQUIRED_MODS` in `server/src/score.ts`).
+QoL Unknown is required since determinism version 3 (2026-12-03): its current seed scheme is not public, so Daily Seeds hands it the seed instead of reproducing it. Without it `RunStarter.CanStart` refuses, and the server refuses `/v1/runs/start` (`REQUIRED_MODS` in `server/src/score.ts`).
 
 - **Seed check on every layer** (`Integrity/QolSeedProbe.cs`): QoL must report our world seed; otherwise the run is flagged `SeedOverriddenByMod` (a fresh online run is cancelled on the server).
 - **Log guard** (`Integrity/ForeignSeedWatcher.cs`): flags the run if QoL logs `Random seeded run started` (QoL picked its own seed).

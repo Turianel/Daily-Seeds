@@ -11,3 +11,6 @@ server/.dev.vars
 
 # Release output
 release/out/
+
+# Internal notes (not published)
+QOL_COMPATIBILITY.md

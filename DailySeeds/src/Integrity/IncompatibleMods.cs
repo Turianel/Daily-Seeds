@@ -15,7 +15,7 @@ namespace DailySeeds.Integrity
         private static readonly (string[] guids, string name, bool singlePlayerOnly, string reason)[] Known =
         {
             // Empty for now. QoL Unknown was listed here until Daily Seeds made it a requirement
-            // (QOL_COMPATIBILITY.md): the world seed is handed to QoL and QoL generates the world.
+            // (determinism version 3): the world seed is handed to QoL and QoL generates the world.
         };
 
         /// <summary>Human-readable reasons for every incompatible mod that is loaded.</summary>
