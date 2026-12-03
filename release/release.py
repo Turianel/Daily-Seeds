@@ -11,7 +11,7 @@ Steps:
   2. Builds DailySeeds in Release (without copying into the game).
   3. Packages into release/out/<version>/:
        DailySeeds.zip              GitHub / Nexus (folder for BepInEx/plugins)
-       DailySeeds-thunderstore.zip Thunderstore (+ icon.png, manifest.json, README.md)
+       DailySeeds-thunderstore.zip Thunderstore (DLL only + icon.png, manifest.json, README.md)
      No version in the names: releases/latest/download/DailySeeds.zip is a stable link.
   4. Creates the GitHub release v<version> with both zips. Notes come from CHANGELOG.md
      ("## <version>" section) or --notes. Publishing the release starts .github/workflows/publish.yml,
@@ -154,7 +154,8 @@ def package(version, files, outdir):
     for arc, _ in entries:
         print("    " + arc)
 
-    # Thunderstore: the same plugin folder plus the package files at the zip root.
+    # Thunderstore: only the plugin DLL in its folder, plus the package files at the zip root
+    # (the documentation is the package README; extra files got the first upload rejected).
     ts = CFG["thunderstore"]
     manifest = {
         "name": ts["name"],
@@ -167,8 +168,8 @@ def package(version, files, outdir):
         fail("Thunderstore description is longer than 250 characters")
     store = os.path.join(outdir, CFG["assets"]["thunderstore"])
     with zipfile.ZipFile(store, "w", zipfile.ZIP_DEFLATED) as z:
-        for arc, src in entries:
-            z.write(src, arc)
+        dll = f"{ASSEMBLY}/{ASSEMBLY}.dll"
+        z.write(dict(entries)[dll], dll)
         z.writestr("icon.png", icon_256(outdir))
         z.writestr("manifest.json", json.dumps(manifest, indent=2))
         z.writestr("README.md", read(ts["readme"]).encode("utf-8"))

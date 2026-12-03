@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Thunderstore package: only the plugin DLL (no other changes).
+
 ## 0.2.0 (public alpha)
 
 - **QoL Unknown is now required.** It generates the seeded world from the Daily Seeds seed, in single player and multiplayer, and its mid-layer saves keep working. With its default options runs stay Vanilla. Thanks to Dune (LeaderboardMod) for the approach.
