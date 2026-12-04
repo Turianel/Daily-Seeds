@@ -4,7 +4,7 @@
     <AssemblyName>$(ProjectName)</AssemblyName>
     <RootNamespace>DailySeeds</RootNamespace>
     <Product>Daily and weekly seeded runs with a shared leaderboard</Product>
-    <Version>0.2.1</Version>
+    <Version>0.2.2</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>

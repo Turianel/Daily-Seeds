@@ -187,6 +187,8 @@ Free tier: 100k requests/day, D1 (SQLite) with 5 GB. Setup and deploy steps: `se
   - the client's integrity flags apply;
   - mods marked banned make the run unranked.
 - `GET  /v1/leaderboard?period=&difficulty=&category=vanilla|prepared|modded&multiplayer=0|1`: persona name and avatar, no SteamID; each entry has the run `id`.
+- `GET  /v1/mods`: the public mod registry (guid, name, category, note) and the required mods. The client's MODS button classifies the installed mods with it (nothing is sent; `Integrity/ModCheck.cs`), and "Adjust mod list" turns mods off by renaming their DLL to `*.dll.dsoff` (`Integrity/ModToggle.cs`, record in `BepInEx/DailySeeds/disabled-mods.json`). Notes are written for players.
+- `PUT  /v1/admin/mods`: one category for many mods at once (unknown mods matching a search), one re-categorisation.
 - `GET  /v1/runs/{id}`: public details of a finished run, opened by clicking a leaderboard row (game and site): mods with version and registry category, QoL gameplay options, game time at each layer. New per-run facts go here, not into the board list.
 - **Rating (groundwork, off).** When a period is over (grace included) and has no open runs, every ranked player of every board gets a place and points (`server/src/rating.ts`, tables `rating_awards` / `rating_periods`, migration 0007). The points table is a placeholder (`ratingPoints`, rules `draft-1`); the cron awards only while the setting `rating_enabled` is `1`. Admin: `GET /v1/admin/rating/preview?period=` (dry run), `POST /v1/admin/rating/award?period=` (write or rewrite). No public rating endpoint yet.
 - Runs still open after period end + `LATE_GRACE_HOURS` are finalised as Abandoned at their last checkpoint (hourly cron).

@@ -15,7 +15,7 @@ namespace DailySeeds
     {
         public const string Guid = "dailyseeds.cu";
         public const string Name = "Daily Seeds";
-        public const string Version = "0.2.1";
+        public const string Version = "0.2.2";
 
         /// <summary>
         /// Version of the mod's seeding logic (determinism patches, layer seed formula). Bump it only when a

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2
+
+- MODS button on the seeded-run screen (replaces the notes): its frame shows where your mods put a run (green Vanilla, blue Prepared, yellow Modded, pulsing red not ranked). Click it for every mod with its category and the reviewer's note, and to adjust the mod list as Vanilla or Modded (mods are turned off by renaming their DLL; Reset turns them back on; restart the game to apply).
+- Why Start is blocked is shown when hovering the button.
+- Mod list and guide open as a framed window in the middle of the screen.
+- Admin page: search, sorting and scrolling for mods, unknown mods and runs; classify every unknown mod matching a search at once; run details (readable reasons, mods) on click.
+
 ## 0.2.1
 
 - Thunderstore package: only the plugin DLL (no other changes).

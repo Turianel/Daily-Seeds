@@ -3,7 +3,7 @@
 
 import { DIFFICULTIES, isDifficulty, Mode, Period, periodAt, periodById } from "./periods.ts";
 import { layerSeed, runSeed } from "./seedmath.ts";
-import { categorise, missingRequired, ModCategory, Outcome, OUTCOMES, PluginInfo, score } from "./score.ts";
+import { categorise, missingRequired, ModCategory, REQUIRED_MODS, Outcome, OUTCOMES, PluginInfo, score } from "./score.ts";
 import { authenticateTicket, playerSummary } from "./steam.ts";
 import { ADMIN_PAGE } from "./admin_page.ts";
 import { LEADERBOARD_PAGE } from "./leaderboard_page.ts";
@@ -65,6 +65,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   if (method === "GET" && (path === "/" || path === "/leaderboard"))
     return new Response(LEADERBOARD_PAGE, { headers: { "content-type": "text/html; charset=utf-8" } });
   if (method === "GET" && path === "/v1/leaderboard") return leaderboard(env, url);
+  if (method === "GET" && path === "/v1/mods") return modRegistry(env);
   if (method === "GET" && (m = /^\/v1\/runs\/([0-9a-f]{32})$/.exec(path))) return runDetails(env, m[1]);
   if (method === "POST" && path === "/v1/runs/start") return startRun(env, ctx, await body(req));
   if (method === "POST" && (m = /^\/v1\/runs\/([0-9a-f]{32})\/(layer|finish|cancel)$/.exec(path))) {
@@ -532,6 +533,17 @@ async function runDetails(env: Env, id: string): Promise<Response> {
   });
 }
 
+/**
+ * Public mod registry for the in-game mod check: the client classifies its own mod list from it (nothing is sent).
+ * Notes are written in /admin as explanations for players.
+ */
+async function modRegistry(env: Env): Promise<Response> {
+  const rows = (await env.DB.prepare("SELECT guid, name, category, note FROM mods ORDER BY name").all()).results;
+  return new Response(JSON.stringify({ required: REQUIRED_MODS.map((r) => r.guid), mods: rows }), {
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=300" },
+  });
+}
+
 /** Periods that have results, newest first (for the public page and the admin period picker). */
 async function periodHistory(env: Env): Promise<Response> {
   const rows = await env.DB.prepare(
@@ -572,6 +584,21 @@ async function admin(env: Env, req: Request, path: string, url: URL): Promise<Re
     ).all();
     return json(rows.results);
   }
+  // Several mods at once (e.g. every unknown mod matching a search): one re-categorisation for all of them.
+  if (method === "PUT" && path === "/mods") {
+    const d = await body(req);
+    const list = Array.isArray(d.mods) ? d.mods.slice(0, 500) : [];
+    if (!["vanilla", "prepared", "modded", "banned"].includes(d.category)) throw new HttpError(400, "bad_category");
+    const now = Date.now();
+    const stmts = list
+      .filter((x: any) => typeof x?.guid === "string" && x.guid.length > 0)
+      .map((x: any) => env.DB.prepare(
+        `INSERT INTO mods (guid, name, category, note, updated_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (guid) DO UPDATE SET category = excluded.category, updated_at = excluded.updated_at`
+      ).bind(x.guid.slice(0, 200), str(x.name) ?? x.guid, d.category, null, now));
+    for (let i = 0; i < stmts.length; i += 50) await env.DB.batch(stmts.slice(i, i + 50));
+    return json({ ok: true, saved: stmts.length, recategorised: await recategorise(env) });
+  }
   if ((m = /^\/mods\/([^/]+)$/.exec(path))) {
     const guid = decodeURIComponent(m[1]);
     if (method === "PUT") {
@@ -605,7 +632,7 @@ async function admin(env: Env, req: Request, path: string, url: URL): Promise<Re
     const period = url.searchParams.get("period") ?? periodAt("Daily", Date.now()).id;
     const rows = await env.DB.prepare(
       `SELECT r.id, r.steam_id, p.persona, r.mode, r.difficulty, r.status, r.category, r.multiplayer, r.ranked, r.unranked_reasons,
-              r.score, r.max_depth, r.game_time, r.outcome, r.hidden, r.started_at
+              r.score, r.max_depth, r.game_time, r.outcome, r.hidden, r.started_at, r.finished_at
        FROM runs r LEFT JOIN players p ON p.steam_id = r.steam_id WHERE r.period_id = ? ORDER BY r.started_at DESC LIMIT 300`
     ).bind(period).all();
     return json(rows.results);

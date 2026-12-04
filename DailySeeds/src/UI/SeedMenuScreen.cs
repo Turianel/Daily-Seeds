@@ -31,6 +31,8 @@ namespace DailySeeds.UI
         private RectTransform _root, _content;
         private TextMeshProUGUI _notes, _lbTitle, _startText;
         private LeaderboardPanel _board;
+        private ModPanel _mods;
+        private bool _startTip;
         private Button _offline;
         private bool _awaitingStart;
         private Button _back, _start;
@@ -101,37 +103,27 @@ namespace DailySeeds.UI
 
         private void BuildGuide()
         {
-            _guide = UiKit.Rect("Guide", _root).Stretch();
-            Image bg = _guide.gameObject.AddComponent<Image>();
-            bg.sprite = UiKit.White;
-            bg.color = new Color(0.02f, 0.02f, 0.04f, 0.97f);
-            bg.raycastTarget = true;
+            RectTransform column = UiKit.Window(_root, "Guide", out _guide);
 
-            RectTransform column = UiKit.Rect("Column", _guide);
-            column.anchorMin = new Vector2(0.5f, 0f);
-            column.anchorMax = new Vector2(0.5f, 1f);
-            column.pivot = new Vector2(0.5f, 0.5f);
-            column.sizeDelta = new Vector2(1180f, 0f);
-
-            Band(UiKit.FitText(column, "Title", "HOW DAILY SEEDS WORKS", 52f, TextAlignmentOptions.BottomLeft, UiKit.Gold).rectTransform, 40f, 70f, 0f, 0f);
+            Band(UiKit.FitText(column, "Title", "HOW DAILY SEEDS WORKS", 44f, TextAlignmentOptions.BottomLeft, UiKit.Gold).rectTransform, 0f, 56f, 0f, 0f);
 
             RectTransform content = UiKit.ScrollArea(column, "Text", out _guideScroll);
-            ((RectTransform)_guideScroll.transform).Stretch(0f, 0f, 130f, 150f);
+            ((RectTransform)_guideScroll.transform).Stretch(0f, 0f, 70f, 92f);
             foreach (var (title, body) in GuideText.Sections)
             {
-                UiKit.Text(content, "Heading", title, 32f, TextAlignmentOptions.TopLeft, UiKit.Gold);
-                UiKit.Text(content, "Body", body, 24f);
+                UiKit.Text(content, "Heading", title, 28f, TextAlignmentOptions.TopLeft, UiKit.Gold);
+                UiKit.Text(content, "Body", body, 21f);
             }
 
             RectTransform footer = UiKit.Rect("Footer", column);
             footer.anchorMin = new Vector2(0f, 0f);
             footer.anchorMax = new Vector2(1f, 0f);
-            footer.offsetMin = new Vector2(0f, 40f);
-            footer.offsetMax = new Vector2(0f, 120f);
-            Button web = UiKit.TextButton(footer, "Web", "Open web leaderboard", 26f, () => Application.OpenURL(GuideText.LeaderboardUrl), out _);
-            ((RectTransform)web.transform).Place(new Vector2(0f, 0.5f), Vector2.zero, new Vector2(420f, 80f));
-            Button close = UiKit.TextButton(footer, "Close", Loc("back", "Back"), 32f, CloseGuide, out _);
-            ((RectTransform)close.transform).Place(new Vector2(1f, 0.5f), Vector2.zero, new Vector2(260f, 80f));
+            footer.offsetMin = new Vector2(0f, 0f);
+            footer.offsetMax = new Vector2(0f, 72f);
+            Button web = UiKit.TextButton(footer, "Web", "Open web leaderboard", 24f, () => Application.OpenURL(GuideText.LeaderboardUrl), out _);
+            ((RectTransform)web.transform).Place(new Vector2(0f, 0.5f), Vector2.zero, new Vector2(360f, 72f));
+            Button close = UiKit.TextButton(footer, "Close", Loc("back", "Back"), 28f, CloseGuide, out _);
+            ((RectTransform)close.transform).Place(new Vector2(1f, 0.5f), Vector2.zero, new Vector2(220f, 72f));
 
             _guide.gameObject.SetActive(false);
         }
@@ -173,6 +165,8 @@ namespace DailySeeds.UI
             _group.alpha = _busy ? 0f : 1f;
             RaiseAboveMenu();
             ShowGuide(_guideFromButton);
+            _mods.Hide();
+            Integrity.ModCheck.Refresh();
             RunStarter.ClearError();
             _leaderboardKey = null;
             _board.Invalidate();
@@ -266,12 +260,15 @@ namespace DailySeeds.UI
             footer.offsetMin = new Vector2(80f, 50f);
             footer.offsetMax = new Vector2(-60f, 150f);
 
-            // Several notes can pile up (blocker, mods, multiplayer): wrap and shrink to the box instead of
-            // overflowing onto the character names above and off the bottom of the screen.
-            _notes = UiKit.Text(footer, "Notes", "", 24f, TextAlignmentOptions.MidlineLeft);
-            _notes.rectTransform.Stretch(0f, 600f, -18f, -32f); // from 18 px above the footer down to 18 px above the screen edge
+            // Mod check: the frame colour shows the category of the installed mods; click for the list.
+            _mods = _root.gameObject.AddComponent<ModPanel>();
+            _mods.BuildButton(footer, new Vector2(500f, 90f));
+
+            // Only the error of the last start attempt; start blockers are the Start button's tooltip.
+            _notes = UiKit.Text(footer, "Notes", "", 22f, TextAlignmentOptions.MidlineLeft);
+            _notes.rectTransform.Stretch(520f, 600f, -10f, -10f);
             _notes.enableAutoSizing = true;
-            _notes.fontSizeMax = 24f;
+            _notes.fontSizeMax = 22f;
             _notes.fontSizeMin = 13f;
             _notes.overflowMode = TextOverflowModes.Truncate;
 
@@ -304,6 +301,7 @@ namespace DailySeeds.UI
             Button info = UiKit.TextButton(left, "Info", "?  How it works", 24f, () => ShowGuide(true), out _);
             ((RectTransform)info.transform).Place(new Vector2(1f, 1f), new Vector2(-60f, -50f), new Vector2(260f, 56f));
 
+            _mods.BuildOverlay(_root);
             BuildGuide();
             _root.gameObject.SetActive(false);
         }
@@ -642,6 +640,7 @@ namespace DailySeeds.UI
             if (menu != null && menu.startedLoading) return;
 
             if (Input.GetKeyDown(KeyCode.Escape) && GuideShown) CloseGuide();
+            else if (Input.GetKeyDown(KeyCode.Escape) && _mods.Shown) _mods.Hide();
             else if (Input.GetKeyDown(KeyCode.Escape) && !RunStarter.Connecting) Back();
             CheckStartOutcome();
 
@@ -720,32 +719,29 @@ namespace DailySeeds.UI
             }
             _offline.gameObject.SetActive(atStart && RunStarter.OfflineOffered && !RunStarter.Connecting);
 
-            _notes.text = Notes(reason);
+            _notes.text = string.IsNullOrEmpty(RunStarter.LastError) ? "" : "<color=#ff6060>" + RunStarter.LastError + "</color>";
+            StartTooltip(armed ? null : reason);
+            _mods.Refresh();
             RefreshLeaderboard();
         }
 
-        private string Notes(string startBlocker)
+        /// <summary>Why Start is blocked (red) and what starting does, shown when hovering the button.</summary>
+        private void StartTooltip(string blocker)
         {
             var sb = new StringBuilder();
-            if (!string.IsNullOrEmpty(RunStarter.LastError)) sb.AppendLine("<color=#ff6060>" + RunStarter.LastError + "</color>");
-            else if (!string.IsNullOrEmpty(startBlocker)) sb.AppendLine("<color=#ff6060>" + startBlocker + "</color>");
-            foreach (string incompatible in IncompatibleMods.DetectLoaded())
-                sb.AppendLine(Plugin.AllowIncompatibleMods.Value
-                    ? "<color=orange>" + incompatible + ". Allowed for testing (Debug.AllowIncompatibleMods): not ranked.</color>"
-                    : "<color=#ff6060>" + incompatible + ". Disable it to play seeded runs.</color>");
-            if (MultiplayerProbe.SessionRunning())
-                sb.AppendLine("<color=orange>Multiplayer session: results go to the multiplayer leaderboards. Only the host can start.</color>");
-            QolOptions.Enabled(out var qolModded, out var qolUnranked);
-            if (qolUnranked.Count > 0)
-                sb.AppendLine("<color=#ff6060>QoL Unknown option " + string.Join(", ", qolUnranked) + " is on: the run will not be ranked.</color>");
-            if (qolModded.Count > 0)
-                sb.AppendLine("<color=orange>QoL Unknown gameplay options on (" + string.Join(", ", qolModded.ConvertAll(o => o.Substring("qol.game.".Length))) +
-                              "): results go to the Modded leaderboards.</color>");
-            if (PreparedModDetector.DetectLoaded().Count > 0)
-                sb.AppendLine("<color=#80c0ff>Loadout mod detected: results go to the Prepared category (Modded if other gameplay mods are installed).</color>");
-            if (!string.IsNullOrEmpty(Plugin.SeedOverride.Value)) sb.AppendLine("<color=orange>Debug seed override active.</color>");
-            if (_step == Step.Character && SaveSystem.HasSave()) sb.AppendLine("<color=#9a9a9a>Starting a new run replaces your current save.</color>");
-            return sb.ToString().TrimEnd();
+            if (!string.IsNullOrEmpty(blocker)) sb.AppendLine("<color=#ff6060>" + blocker + "</color>");
+            if (_step == Step.Character && MultiplayerProbe.SessionRunning())
+                sb.AppendLine("Multiplayer session: results go to the multiplayer leaderboards. Only the host can start.");
+            if (_step == Step.Character && SaveSystem.HasSave()) sb.AppendLine("Starting a new run replaces your current save.");
+            string desc = sb.ToString().TrimEnd();
+            if (desc.Length == 0)
+            {
+                if (_startTip) Destroy(_start.GetComponent<UITooltip>());
+                _startTip = false;
+                return;
+            }
+            UiKit.Tooltip(_start.gameObject, string.IsNullOrEmpty(blocker) ? _startText.text : "Can't start", desc);
+            _startTip = true;
         }
 
         private void RefreshLeaderboard()

@@ -35,7 +35,8 @@ namespace DailySeeds.UI
              "2. <color=#ffc300>Daily or Weekly</color>.\n" +
              "3. <color=#ffc300>Vanilla, Prepared or Modded</color>. Vanilla: no mods that change the game (libraries and approved fixes are fine). " +
              "Prepared: loadout mods that change your starting gear. Modded: any other gameplay mod, even together with a loadout mod. " +
-             "Mods the server does not know yet count as Modded until they are reviewed.\n" +
+             "Mods the server does not know yet count as Modded until they are reviewed. " +
+             "The MODS button (bottom left) shows where your current mods put a run, and can turn off the mods that keep you off a board.\n" +
              "4. <color=#ffc300>Difficulty</color>.\n" +
              "Daily attempts are counted separately for solo and multiplayer.\n" +
              "QoL Unknown is required: it generates the seeded world. With its default options the run stays Vanilla; its gameplay options put the run on the Modded boards."),

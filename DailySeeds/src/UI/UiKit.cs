@@ -163,6 +163,43 @@ namespace DailySeeds.UI
             return t;
         }
 
+        /// <summary>
+        /// Modal window: dims the screen and centres an opaque framed panel of 50% x 70% of the screen.
+        /// Returns the padded body to build into; <paramref name="overlay"/> is shown and hidden as a whole.
+        /// </summary>
+        public static RectTransform Window(Transform parent, string name, out RectTransform overlay)
+        {
+            overlay = Rect(name, parent).Stretch();
+            var dim = overlay.gameObject.AddComponent<Image>();
+            dim.sprite = White;
+            dim.color = new Color(0f, 0f, 0f, 0.7f);
+            dim.raycastTarget = true; // blocks the screen underneath
+
+            RectTransform window = Rect("Window", overlay).Anchor(0.25f, 0.15f, 0.75f, 0.85f);
+            var bg = window.gameObject.AddComponent<Image>();
+            bg.sprite = White;
+            bg.color = new Color(0.05f, 0.05f, 0.075f, 1f);
+            bg.raycastTarget = true;
+            Border(window, new Color(Gold.r, Gold.g, Gold.b, 0.75f), 2f);
+            return Rect("Body", window).Stretch(36f, 36f, 20f, 24f);
+        }
+
+        /// <summary>Four solid edges inside <paramref name="parent"/>'s rect (colour them together).</summary>
+        public static Image[] Border(Transform parent, Color color, float width)
+        {
+            var sides = new Image[4];
+            for (int i = 0; i < 4; i++)
+            {
+                sides[i] = Image(parent, "Border" + i, White, color);
+                RectTransform rt = sides[i].rectTransform;
+                rt.anchorMin = new Vector2(i == 1 ? 1f : 0f, i == 3 ? 1f : 0f);
+                rt.anchorMax = new Vector2(i == 0 ? 0f : 1f, i == 2 ? 0f : 1f);
+                rt.offsetMin = new Vector2(i == 1 ? -width : 0f, i == 3 ? -width : 0f);
+                rt.offsetMax = new Vector2(i == 0 ? width : 0f, i == 2 ? width : 0f);
+            }
+            return sides;
+        }
+
         /// <summary>A clickable panel: framed background, hover tint through the Button colour block.</summary>
         public static Button Panel(Transform parent, string name, Action onClick, out Image background)
         {
