@@ -18,6 +18,8 @@
   "thunderstore": {
     "namespace": "Turianel_mod_team",
     "name": "DailySeeds",
+    "_auto_publish": "Every Thunderstore version needs a moderator review (ask in their Discord), so releases skip it; upload a chosen tag by hand: Actions > Publish > Run workflow, targets = thunderstore.",
+    "auto_publish": false,
     "description": "Daily and Weekly seeded runs: everyone plays the same world and competes on an online leaderboard.",
     "website_url": "https://github.com/Turianel/Daily-Seeds",
     "readme": "release/thunderstore/README.md",
