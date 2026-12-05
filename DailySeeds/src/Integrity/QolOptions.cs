@@ -74,6 +74,167 @@ namespace DailySeeds.Integrity
             }
         }
 
+        // ---- mod panel: list and auto-adjust ----
+
+        private static readonly Dictionary<string, string> Labels = new Dictionary<string, string>
+        {
+            { "qol.game.disableradline", "Disable radiation line" },
+            { "qol.game.disablelineofsight", "Disable line of sight" },
+            { "qol.game.preventcreaturegriefing", "Prevent creature griefing" },
+            { "qol.game.nanotechrealtime", "Nanotech in real time" },
+            { "qol.game.v6ilmenite", "V6 ilmenite generation" },
+            { "qol.game.minigameqol", "Minigame QoL (easier locks, shorter codes)" },
+            { SkillAllocation, "Starting skill points (STR / RES / INT)" },
+            { "qol.game.achievementswithcheats", "Achievements with cheats" }
+        };
+
+        public sealed class Rule
+        {
+            public string Name, Label;
+            public bool On, Unranked;
+        }
+
+        /// <summary>Every QoL option that changes the category, with its state (empty when QoL is not installed).</summary>
+        public static List<Rule> Rules()
+        {
+            var rules = new List<Rule>();
+            if (Settings.settings == null || !Settings.settings.Exists(s => s?.name != null && s.name.StartsWith("qol.", System.StringComparison.Ordinal)))
+                return rules;
+            Enabled(out List<string> modded, out List<string> unranked);
+            foreach (string name in Unranked)
+                rules.Add(new Rule { Name = name, Label = Labels[name], On = unranked.Contains(name), Unranked = true });
+            foreach (string name in Modded)
+                rules.Add(new Rule { Name = name, Label = Labels[name], On = modded.Contains(name) });
+            rules.Add(new Rule { Name = SkillAllocation, Label = Labels[SkillAllocation], On = modded.Contains(SkillAllocation) });
+            return rules;
+        }
+
+        private sealed class Saved
+        {
+            public string Name, Value;
+        }
+
+        private static string SavedPath => System.IO.Path.Combine(BepInEx.Paths.BepInExRootPath, "DailySeeds", "qol-options.json");
+
+        /// <summary>
+        /// Switches the given options off (skill allocation: clears the entered values) and saves the game settings.
+        /// The previous values are kept for <see cref="Restore"/>. Returns the labels of what changed.
+        /// </summary>
+        public static List<string> TurnOff(IEnumerable<string> names)
+        {
+            var changed = new List<string>();
+            List<Saved> saved = LoadSaved();
+            foreach (string name in names)
+            {
+                IEnumerable<string> targets = name == SkillAllocation ? SkillValues : new[] { name };
+                bool any = false;
+                foreach (string target in targets)
+                {
+                    Setting s = Settings.settings?.Find(x => x?.name == target);
+                    if (s == null) continue;
+                    object off = name == SkillAllocation ? -1 : OffValue(s);
+                    if (off == null || Equals(Convert(s, s.GetValue()), Convert(s, off))) continue;
+                    if (!saved.Exists(x => x.Name == target)) saved.Add(new Saved { Name = target, Value = System.Convert.ToString(s.GetValue(), System.Globalization.CultureInfo.InvariantCulture) });
+                    s.SetValue(Convert(s, off));
+                    s.Apply();
+                    any = true;
+                }
+                if (any) changed.Add(Labels.TryGetValue(name, out string label) ? label : name);
+            }
+            if (changed.Count > 0)
+            {
+                Settings.SaveSettings();
+                WriteSaved(saved);
+                Core.DebugLog.Info("QoL Unknown options turned off: " + string.Join(", ", changed));
+            }
+            return changed;
+        }
+
+        public static bool HasSaved => LoadSaved().Count > 0;
+
+        /// <summary>Puts back the values <see cref="TurnOff"/> changed. Returns how many were restored.</summary>
+        public static int Restore()
+        {
+            List<Saved> saved = LoadSaved();
+            int n = 0;
+            foreach (Saved v in saved)
+            {
+                Setting s = Settings.settings?.Find(x => x?.name == v.Name);
+                if (s == null) continue;
+                try
+                {
+                    s.SetValue(Convert(s, v.Value));
+                    s.Apply();
+                    n++;
+                }
+                catch (System.Exception e)
+                {
+                    Core.DebugLog.Warn($"Could not restore QoL option {v.Name}: {e.Message}");
+                }
+            }
+            if (n > 0) Settings.SaveSettings();
+            WriteSaved(new List<Saved>());
+            return n;
+        }
+
+        private static object OffValue(Setting s)
+        {
+            switch (s)
+            {
+                case SettingBool _: return false;
+                case SettingInt _: return 0;
+                case SettingDropdown _: return 0;
+                case SettingFloat _: return 0f;
+                default: return null;
+            }
+        }
+
+        /// <summary>A value in the type the setting stores.</summary>
+        private static object Convert(Setting s, object value)
+        {
+            var c = System.Globalization.CultureInfo.InvariantCulture;
+            switch (s)
+            {
+                case SettingBool _: return System.Convert.ToBoolean(value, c);
+                case SettingInt _:
+                case SettingDropdown _: return System.Convert.ToInt32(value, c);
+                case SettingFloat _: return System.Convert.ToSingle(value, c);
+                default: return value;
+            }
+        }
+
+        private static List<Saved> LoadSaved()
+        {
+            try
+            {
+                return System.IO.File.Exists(SavedPath)
+                    ? Newtonsoft.Json.JsonConvert.DeserializeObject<List<Saved>>(System.IO.File.ReadAllText(SavedPath)) ?? new List<Saved>()
+                    : new List<Saved>();
+            }
+            catch
+            {
+                return new List<Saved>();
+            }
+        }
+
+        private static void WriteSaved(List<Saved> saved)
+        {
+            try
+            {
+                if (saved.Count == 0)
+                {
+                    if (System.IO.File.Exists(SavedPath)) System.IO.File.Delete(SavedPath);
+                    return;
+                }
+                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(SavedPath));
+                System.IO.File.WriteAllText(SavedPath, Newtonsoft.Json.JsonConvert.SerializeObject(saved, Newtonsoft.Json.Formatting.Indented));
+            }
+            catch (System.Exception e)
+            {
+                Core.DebugLog.Warn("Could not save the previous QoL option values: " + e.Message);
+            }
+        }
+
         /// <summary>Adds the options switched on now to the report (kept for the whole run). True if something new was seen.</summary>
         public static bool Merge(Core.IntegrityReport integrity)
         {

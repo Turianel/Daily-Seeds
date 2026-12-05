@@ -640,7 +640,7 @@ namespace DailySeeds.UI
             if (menu != null && menu.startedLoading) return;
 
             if (Input.GetKeyDown(KeyCode.Escape) && GuideShown) CloseGuide();
-            else if (Input.GetKeyDown(KeyCode.Escape) && _mods.Shown) _mods.Hide();
+            else if (Input.GetKeyDown(KeyCode.Escape) && _mods.Shown) _mods.Back();
             else if (Input.GetKeyDown(KeyCode.Escape) && !RunStarter.Connecting) Back();
             CheckStartOutcome();
 

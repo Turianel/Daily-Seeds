@@ -5,6 +5,10 @@ namespace DailySeeds.UI
     {
         public const string LeaderboardUrl = "https://dailyseeds.dailyseeds-server.workers.dev/leaderboard";
 
+        /// <summary>Feedback on a mod's category: a prefilled GitHub issue, or the Discord invite (button hidden while empty).</summary>
+        public const string IssuesUrl = "https://github.com/Turianel/Daily-Seeds/issues/new";
+        public const string DiscordUrl = "https://discord.gg/targetplanet";
+
         public static readonly (string title, string body)[] Sections =
         {
             ("Daily Seeds",

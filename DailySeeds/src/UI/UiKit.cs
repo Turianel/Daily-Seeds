@@ -320,6 +320,44 @@ namespace DailySeeds.UI
             return any ? new Rect(min, max - min) : root.rect;
         }
 
+        /// <summary>
+        /// Pixel icon embedded in the DLL (assets/icons/&lt;name&gt;.png, point filtered), or null when it is
+        /// not there yet. Cached.
+        /// </summary>
+        public static Sprite Icon(string name)
+        {
+            if (Icons.TryGetValue(name, out Sprite cached)) return cached;
+            Sprite sprite = null;
+            try
+            {
+                using (Stream s = typeof(UiKit).Assembly.GetManifestResourceStream("DailySeeds.icons." + name + ".png"))
+                {
+                    if (s != null)
+                    {
+                        var data = new byte[s.Length];
+                        int read = 0;
+                        while (read < data.Length)
+                        {
+                            int n = s.Read(data, read, data.Length - read);
+                            if (n <= 0) break;
+                            read += n;
+                        }
+                        var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
+                        if (ImageConversion.LoadImage(tex, data))
+                            sprite = Sprite.Create(tex, new UnityEngine.Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f), 100f);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLog.Warn("Could not load icon " + name + ": " + ex.Message);
+            }
+            Icons[name] = sprite;
+            return sprite;
+        }
+
+        private static readonly System.Collections.Generic.Dictionary<string, Sprite> Icons = new System.Collections.Generic.Dictionary<string, Sprite>();
+
         public static Sprite LoadSprite(string fileName)
         {
             string path = Path.Combine(AssetsDir, fileName);

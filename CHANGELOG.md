@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.3
+
+- Mod window: the QoL Unknown settings that change the category are listed first (on / off, Modded or not ranked), then the mods. Adjust as Vanilla / Modded also switches those settings off (no restart needed for them); Reset puts them back.
+- Wrong category? Click a mod in the list (it underlines on hover): a small popup links to Discord or to a prefilled GitHub issue for that mod.
+- Daily Seeds, QoL Unknown, CUCoreLib and Casualties: Together are listed last and dimmed; they cannot be turned off or disputed.
+
 ## 0.2.2
 
 - MODS button on the seeded-run screen (replaces the notes): its frame shows where your mods put a run (green Vanilla, blue Prepared, yellow Modded, pulsing red not ranked). Click it for every mod with its category and the reviewer's note, and to adjust the mod list as Vanilla or Modded (mods are turned off by renaming their DLL; Reset turns them back on; restart the game to apply).

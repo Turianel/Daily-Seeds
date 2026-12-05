@@ -4,7 +4,7 @@
     <AssemblyName>$(ProjectName)</AssemblyName>
     <RootNamespace>DailySeeds</RootNamespace>
     <Product>Daily and weekly seeded runs with a shared leaderboard</Product>
-    <Version>0.2.2</Version>
+    <Version>0.2.3</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
@@ -46,6 +46,11 @@
       <HintPath>$(GameAssembliesDir)/com.rlabrecque.steamworks.net.dll</HintPath>
       <Private>false</Private>
     </Reference>
+  </ItemGroup>
+
+  <!-- UI icons (white on transparent) live inside the DLL: the Thunderstore package ships the DLL only. -->
+  <ItemGroup>
+    <EmbeddedResource Include="assets/icons/*.png" LogicalName="DailySeeds.icons.%(Filename)%(Extension)" />
   </ItemGroup>
 
   <Target Name="CopyToPlugins" AfterTargets="AfterBuild" Condition="'$(BepInExDir)' != '' and '$(DeployToGame)' != 'false'">
