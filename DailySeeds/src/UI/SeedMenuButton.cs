@@ -133,7 +133,8 @@ namespace DailySeeds.UI
             }
 
             PreRunScript menu = PreRunScript.instance;
-            bool blocked = menu == null || menu.startedLoading || SeedMenuScreen.IsOpen || VanillaOverlayActive(menu);
+            // ForeignGui: another mod's IMGUI window over the sign (it is polled, not a uGUI button).
+            bool blocked = menu == null || menu.startedLoading || SeedMenuScreen.IsOpen || VanillaOverlayActive(menu) || ForeignGui.CoversMouse;
             float distance = blocked ? 99999f : DistanceToCursor();
 
             float target = distance <= 0f ? 1f : Mathf.Max(1f - distance * 0.005f, 0f);

@@ -46,6 +46,15 @@ namespace DailySeeds.Core
 
         public static void Activate(RunRecord record)
         {
+            Run.RunClock.Reset();
+            Integrity.LoadoutBridge.MarkSeen();
+            // A run saved by a version before the run clock has no running total: continue from its last layer.
+            if (record.Layers.Count > 0)
+            {
+                LayerEntry last = record.Layers[record.Layers.Count - 1];
+                if (record.GameTime < last.GameTime) record.GameTime = last.GameTime;
+                if (record.RealTime < last.RealTime) record.RealTime = last.RealTime;
+            }
             Current = record;
             RunSeed = ulong.Parse(record.RunSeed, System.Globalization.NumberStyles.HexNumber);
             LayerSeed = RunSeed;
@@ -63,6 +72,7 @@ namespace DailySeeds.Core
         {
             RunRecord r = Pending;
             Pending = null;
+            if (r?.LoadoutRules != null) Integrity.LoadoutBridge.Clear(); // the rules were for that run only
             if (r?.ServerRunId == null) return;
             DebugLog.Verbose($"Armed server run {r.ServerRunId} dropped ({why}); cancelling it on the server.");
             Net.ServerClient.Enqueue("cancel", r, $"/v1/runs/{r.ServerRunId}/cancel", new { token = r.ServerToken });
@@ -70,6 +80,7 @@ namespace DailySeeds.Core
 
         public static void Clear()
         {
+            Run.RunClock.Reset();
             Current = null;
             RunSeed = 0;
             LayerSeed = 0;

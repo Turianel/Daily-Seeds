@@ -285,7 +285,10 @@ namespace DailySeeds.UI
             var sb = new StringBuilder();
             sb.Append($"<color=#ffc300>{rank}</color> <noparse>{d.Value<string>("persona")}</noparse>   <color=#9a9a9a><size=80%>click to close</size></color>\n");
             sb.Append($"<color=#ffc300>{d.Value<int>("score")}</color>  {d.Value<int>("maxDepth")} m  " +
-                      $"{TimeSpan.FromSeconds(d.Value<int>("gameTime")):hh\\:mm\\:ss}  {OutcomeShort(d.Value<string>("outcome"))}\n\n");
+                      $"{TimeSpan.FromSeconds(d.Value<int>("gameTime")):hh\\:mm\\:ss}  {OutcomeShort(d.Value<string>("outcome"))}\n");
+            int? real = d.Value<int?>("realTime");
+            sb.Append($"<color=#9a9a9a><size=80%>game time (scored) {TimeSpan.FromSeconds(d.Value<int>("gameTime")):hh\\:mm\\:ss}, " +
+                      $"real time {(real == null ? "-" : TimeSpan.FromSeconds(real.Value).ToString("hh\\:mm\\:ss"))}</size></color>\n\n");
 
             sb.Append("<color=#ffc300>MODS</color>\n");
             var mods = d["mods"] as JArray;
@@ -307,12 +310,14 @@ namespace DailySeeds.UI
             var layers = d["layers"] as JArray;
             if (layers != null && layers.Count > 0)
             {
-                sb.Append("\n<color=#ffc300>LAYERS</color>  <color=#9a9a9a><size=80%>reached at</size></color>\n");
+                sb.Append("\n<color=#ffc300>LAYERS</color>  <color=#9a9a9a><size=80%>reached at game time / real time</size></color>\n");
                 int n = 0;
                 foreach (JToken l in layers)
                 {
+                    int? lr = l.Value<int?>("realTime");
                     sb.Append($"{l.Value<int>("biome") + 1}: {TimeSpan.FromSeconds(l.Value<int>("gameTime")):hh\\:mm\\:ss}");
-                    sb.Append(++n % 4 == 0 ? "\n" : "    ");
+                    if (lr != null) sb.Append($" <color=#9a9a9a>/ {TimeSpan.FromSeconds(lr.Value):hh\\:mm\\:ss}</color>");
+                    sb.Append(++n % 2 == 0 ? "\n" : "     ");
                 }
             }
             return sb.ToString().TrimEnd();
@@ -375,6 +380,8 @@ namespace DailySeeds.UI
                     : r.Server == null ? "<color=#9a9a9a>sending...</color>"
                     : r.Server.Ranked ? $"<color=#ffc300>{r.Server.Score}</color>"
                     : $"<color=#ff6060>unranked</color> <size=80%>{string.Join(", ", r.Server.Reasons)}</size>";
+                if (r.Server?.CategoryNotes != null && r.Server.CategoryNotes.Count > 0)
+                    verdict += " <color=orange><size=80%>Modded: loadout broke the rules</size></color>";
                 sb.Append($"{verdict}  {r.MaxDescentDepthMeters:0} m  {TimeSpan.FromSeconds(r.GameTime):hh\\:mm\\:ss}  {OutcomeShort(r.Outcome.ToString())}\n");
             }
             _mine.text = sb.ToString();

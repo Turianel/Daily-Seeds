@@ -68,10 +68,21 @@ namespace DailySeeds.Core
         public List<string> UnrankedOptions = new List<string>();
         /// <summary>Another mod replaced the seed of this run (QoL Unknown's random seeded run).</summary>
         public bool SeedOverriddenByMod;
+        /// <summary>Highest Time.timeScale seen while the run clock ran (the game itself goes up to 25).</summary>
+        public float MaxTimeScale = 1f;
+        /// <summary>Time scales the game never sets (another mod or the console), rounded; recorded, not refused.</summary>
+        public List<float> UnusualTimeScales = new List<float>();
         public List<string> Notes = new List<string>();
     }
 
     /// <summary>Everything the client knows about one seeded run. Score is computed by the server.</summary>
+    /// <summary>One purchase CasPrepared reported (its delivered JSON, LOADOUT_CONTRACT.md).</summary>
+    public sealed class LoadoutRecord
+    {
+        public string Json;
+        public DateTime Utc;
+    }
+
     public sealed class ServerVerdict
     {
         public int Score;
@@ -79,6 +90,8 @@ namespace DailySeeds.Core
         public string Subcategory;
         public bool Ranked;
         public List<string> Reasons = new List<string>();
+        /// <summary>Why the server moved the run to another category (e.g. a loadout that broke the rules).</summary>
+        public List<string> CategoryNotes = new List<string>();
     }
 
     public sealed class RunRecord
@@ -103,6 +116,15 @@ namespace DailySeeds.Core
         public int DeepestBiome;
         public float GameTime;
         public float RealTime;
+
+        /// <summary>Loadout rules from the server (JSON), handed to CasPrepared; null = CasPrepared's defaults.</summary>
+        public string LoadoutRules;
+        public string LoadoutRulesName;
+        /// <summary>CasPrepared's hash of the rules right after they were set; every purchase must carry it.</summary>
+        public string LoadoutRulesHash;
+        public List<LoadoutRecord> Loadouts = new List<LoadoutRecord>();
+        /// <summary>Problems the server found in the purchases: the run goes to Modded.</summary>
+        public List<string> LoadoutIssues = new List<string>();
         public int Calories;
         public int SaveLoads;
         /// <summary>Number of vanilla save-and-exits; matched against the local journal on resume.</summary>

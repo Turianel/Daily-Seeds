@@ -39,7 +39,15 @@ namespace DailySeeds.Run
             if (__instance.startedLoading) return;
             RunContext.PendingResume = RunStorage.PeekSidecarForCurrentSave();
             if (RunContext.PendingResume != null)
+            {
                 DebugLog.Info($"Save belongs to seeded run {RunContext.PendingResume.PeriodId}/{RunContext.PendingResume.Difficulty}; it resumes on load.");
+                // The run's loadout rules again: CasPrepared dropped them when the game went back to the menu.
+                RunRecord resume = RunContext.PendingResume;
+                string startHash = resume.LoadoutRulesHash;
+                if (!RunStarter.ApplyLoadoutRules(resume, out string error)) DebugLog.Warn(error + " Purchases after loading will not match.");
+                else if (resume.LoadoutRules != null && startHash != null && resume.LoadoutRulesHash != startHash)
+                    DebugLog.Warn("CasPrepared reports other rules than at the start of the run.");
+            }
         }
 
         [HarmonyPatch(typeof(PreRunScript), nameof(PreRunScript.StartTutorial))]
@@ -208,6 +216,7 @@ namespace DailySeeds.Run
             RunContext.ExitSaveRequested = false;
             RunContext.Suspending = true;
             ResumeIntegrity.OnSuspend(RunContext.Current);
+            RunClock.Flush(); // the run's own time goes into the save
             RunStorage.WriteSidecar(RunContext.Current);
         }
 

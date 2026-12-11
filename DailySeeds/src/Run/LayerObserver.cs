@@ -52,8 +52,8 @@ namespace DailySeeds.Run
             }
 
             RunRecord r = RunContext.Current;
-            _entry.GameTime = WorldGeneration.TotalRunTime();
-            _entry.RealTime = _world.realTimeElapsed;
+            _entry.GameTime = RunClock.GameSeconds;
+            _entry.RealTime = RunClock.RealSeconds;
             r.Layers.Add(_entry);
 
             DebugLog.Info($"[Fingerprint] {r.PeriodId}/{r.Difficulty} layer={_entry.BiomeDepth} seed={_entry.LayerSeed} " +
@@ -74,6 +74,7 @@ namespace DailySeeds.Run
                     entityNames = _entry.EntityNamesHash,
                     fluid = _entry.FluidHash,
                     gameTime = _entry.GameTime,
+                    realTime = _entry.RealTime,
                     maxDepth = r.MaxDescentDepthMeters
                 });
             }

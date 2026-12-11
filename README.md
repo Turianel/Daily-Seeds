@@ -50,7 +50,7 @@ You can continue a seeded run with the normal save and exit at the end of a laye
 | Reaching an ending (the credits) | +2000 |
 | In-game time | −1 per second |
 
-The game's own time skip is allowed: time is measured in game time, not real time. Equal scores go to whoever finished first.
+Time is the game time your character lived, not real time: the game's own time skip is allowed and counts in full. Loading screens and pauses do not count, so a fast PC gives no advantage. The leaderboard also shows the real time the player spent. Equal scores go to whoever finished first.
 
 ## Leaderboards
 

@@ -10,6 +10,7 @@ import { LEADERBOARD_PAGE } from "./leaderboard_page.ts";
 import { checkEvidence, currentGeneration, decide, resolveBuild, versionAtLeast } from "./builds.ts";
 import { boardRows } from "./boards.ts";
 import { awardClosedPeriods, awardPeriod, computeAwards } from "./rating.ts";
+import { checkDelivery, publicRules, resolveRules, validateRules } from "./loadout.ts";
 
 export interface Env {
   DB: D1Database;
@@ -27,6 +28,8 @@ const PROFILE_TTL = 24 * 3600_000;
 /** Fastest legitimate game speed: x5 / x20 time skip, x25 while unconscious (PlayerCamera.SetTimeScale).
  *  The console `timescale` command is a cheat and is caught by the client's cheat flag. */
 const MAX_TIME_SCALE = 25;
+/** Other mods may speed time up further; the client reports the highest scale, accepted up to this. */
+const MAX_REPORTED_TIME_SCALE = 200;
 
 class HttpError extends Error {
   constructor(public status: number, public code: string, message?: string) {
@@ -65,13 +68,16 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   if (method === "GET" && (path === "/" || path === "/leaderboard"))
     return new Response(LEADERBOARD_PAGE, { headers: { "content-type": "text/html; charset=utf-8" } });
   if (method === "GET" && path === "/v1/leaderboard") return leaderboard(env, url);
+  if (method === "GET" && path === "/v1/leaderboard/counts") return boardCounts(env, url);
   if (method === "GET" && path === "/v1/mods") return modRegistry(env);
+  if (method === "GET" && path === "/v1/loadout") return loadoutRules(env, url);
   if (method === "GET" && (m = /^\/v1\/runs\/([0-9a-f]{32})$/.exec(path))) return runDetails(env, m[1]);
   if (method === "POST" && path === "/v1/runs/start") return startRun(env, ctx, await body(req));
-  if (method === "POST" && (m = /^\/v1\/runs\/([0-9a-f]{32})\/(layer|finish|cancel)$/.exec(path))) {
+  if (method === "POST" && (m = /^\/v1\/runs\/([0-9a-f]{32})\/(layer|loadout|finish|cancel)$/.exec(path))) {
     const data = await body(req);
     const run = await runForToken(env, m[1], data.token);
     if (m[2] === "layer") return postLayer(env, run, data);
+    if (m[2] === "loadout") return postLoadout(env, run, data);
     if (m[2] === "finish") return finishRun(env, run, data);
     return cancelRun(env, run);
   }
@@ -194,19 +200,24 @@ async function startRun(env: Env, ctx: ExecutionContext, data: any): Promise<Res
   const startCategory = categorise(startPlugins, !!data.multiplayer, await registry(env), options(data.moddedOptions));
   const id = randomHex(16);
   const token = randomHex(24);
+  // Loadout rules of the period, kept with the run: edits later in the period do not change it.
+  const rules = await resolveRules(env.DB, period.id);
+  const loadout = rules ? { id: rules.id, name: rules.name, description: rules.description, rules: rules.rules } : null;
   try {
     await env.DB.prepare(
       `INSERT INTO runs (id, token_hash, steam_id, verified, mode, period_id, difficulty, seed, status, started_at, mod_version, multiplayer, plugins, character,
-                         category, subcategory, build_key, game_version, generation)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'started', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+                         category, subcategory, build_key, game_version, generation, loadout_rules)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'started', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(id, await sha256Hex(token), steamId, verified ? 1 : 0, mode, period.id, difficulty, seed, now,
       str(data.modVersion, 30), data.multiplayer ? 1 : 0, JSON.stringify(startPlugins), Math.trunc(num(data.character)),
-      startCategory.category, startCategory.subcategory, build.build.build_key, str(data.gameVersion, 40), generation).run();
+      startCategory.category, startCategory.subcategory, build.build.build_key, str(data.gameVersion, 40), generation,
+      loadout ? JSON.stringify(loadout) : null).run();
   } catch (e) {
     if (String(e).includes("UNIQUE")) throw new HttpError(409, "attempt_used");
     throw e;
   }
-  return json({ runId: id, token, seed, periodId: period.id, periodEnd: period.end, verified, generation, buildPending: build.build.status === "pending" });
+  return json({ runId: id, token, seed, periodId: period.id, periodEnd: period.end, verified, generation, buildPending: build.build.status === "pending",
+    loadoutRules: loadout });
 }
 
 async function refreshProfile(env: Env, steamId: string): Promise<void> {
@@ -230,6 +241,8 @@ interface RunRow {
   unranked_reasons: string;
   build_key: string | null;
   generation: number;
+  loadout_rules: string | null;
+  loadout_issues: string;
 }
 
 async function runForToken(env: Env, id: string, token: unknown): Promise<RunRow> {
@@ -271,10 +284,11 @@ async function postLayer(env: Env, run: RunRow, d: any): Promise<Response> {
   }
 
   await env.DB.prepare(
-    `INSERT INTO layers (run_id, idx, biome_depth, total_traveled, endless_loops, layer_seed, blocks, entities, entity_names, fluid, game_time, max_depth, received_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO layers (run_id, idx, biome_depth, total_traveled, endless_loops, layer_seed, blocks, entities, entity_names, fluid, game_time, max_depth, received_at, real_time)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).bind(run.id, idx, Math.trunc(num(d.biomeDepth)), Math.trunc(num(d.totalTraveled)), Math.trunc(num(d.endlessLoops)), seed,
-    hex16(d.blocks), hex16(d.entities), hex16(d.entityNames), hex16(d.fluid), num(d.gameTime), num(d.maxDepth), Date.now()).run();
+    hex16(d.blocks), hex16(d.entities), hex16(d.entityNames), hex16(d.fluid), num(d.gameTime), num(d.maxDepth), Date.now(),
+    d.realTime === undefined ? null : num(d.realTime)).run();
   if (run.status === "started") await env.DB.prepare("UPDATE runs SET status = 'active' WHERE id = ?").bind(run.id).run();
   if (run.build_key) {
     const verdict = await checkEvidence(env.DB, run.build_key, seed, hex16(d.blocks), Date.now());
@@ -298,8 +312,58 @@ interface LayerRow {
   layer_seed: string;
   blocks: string | null;
   game_time: number;
+  real_time: number | null;
   max_depth: number;
   received_at: number;
+}
+
+/** Rules of the run (stored at start) or null when CasPrepared's defaults applied. */
+function runRules(run: RunRow): Record<string, any> | null {
+  try {
+    return run.loadout_rules ? JSON.parse(run.loadout_rules).rules ?? null : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Checks one purchase and stores it; problems move the run to Modded. Idempotent per index. */
+async function recordLoadout(env: Env, run: RunRow, idx: number, delivery: string, rulesHash: string | null): Promise<string[]> {
+  let parsed: any = null;
+  try {
+    parsed = JSON.parse(delivery);
+  } catch {
+    // reported as unreadable below
+  }
+  const issues = checkDelivery(runRules(run), rulesHash, parsed);
+  const res = await env.DB.prepare("INSERT INTO loadouts (run_id, idx, delivery, issues, received_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING")
+    .bind(run.id, idx, delivery.slice(0, 20_000), JSON.stringify(issues), Date.now()).run();
+  if (issues.length > 0 && res.meta.changes > 0) {
+    const all: string[] = JSON.parse(run.loadout_issues || "[]");
+    for (const i of issues) if (!all.includes(i)) all.push(i);
+    run.loadout_issues = JSON.stringify(all);
+    await env.DB.prepare("UPDATE runs SET loadout_issues = ? WHERE id = ?").bind(run.loadout_issues, run.id).run();
+  }
+  return issues;
+}
+
+async function postLoadout(env: Env, run: RunRow, d: any): Promise<Response> {
+  requireOpen(env, run);
+  const idx = Math.trunc(num(d.idx, -1));
+  if (idx < 0 || idx > 100 || typeof d.delivery !== "string") throw new HttpError(400, "bad_loadout");
+  const issues = await recordLoadout(env, run, idx, d.delivery, str(d.rulesHash, 40));
+  return json({ ok: true, issues });
+}
+
+/** Public: the loadout rules of the current periods (or of ?period=), so players can plan before they start. */
+async function loadoutRules(env: Env, url: URL): Promise<Response> {
+  const now = Date.now();
+  const asked = url.searchParams.get("period");
+  const ids = asked && periodById(asked) ? [asked] : [periodAt("Daily", now).id, periodAt("Weekly", now).id];
+  const out: Record<string, unknown> = {};
+  for (const id of ids) out[id] = publicRules(await resolveRules(env.DB, id));
+  return new Response(JSON.stringify({ periods: out }), {
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=300" },
+  });
 }
 
 async function finishRun(env: Env, run: RunRow, d: any): Promise<Response> {
@@ -313,11 +377,19 @@ async function finishRun(env: Env, run: RunRow, d: any): Promise<Response> {
   const add = (r: string) => reasons.includes(r) || reasons.push(r);
 
   const recordPlugins = plugins(integ.Plugins);
+  if (Array.isArray(rec.Loadouts)) {
+    const known = (await env.DB.prepare("SELECT COUNT(*) AS n FROM loadouts WHERE run_id = ?").bind(run.id).first<{ n: number }>())?.n ?? 0;
+    for (let i = known; i < Math.min(rec.Loadouts.length, 100); i++)
+      if (typeof rec.Loadouts[i]?.Json === "string") await recordLoadout(env, run, i, rec.Loadouts[i].Json, str(rec.LoadoutRulesHash, 40));
+  }
+  const loadoutIssues: string[] = JSON.parse(run.loadout_issues || "[]");
   const result = await evaluate(env, run, {
     outcome,
     maxDepth: num(rec.MaxDescentDepthMeters, num(rec.MaxDepthMeters)),
     deepestBiome: Math.trunc(num(rec.DeepestBiome)),
     gameTime: num(rec.GameTime),
+    maxTimeScale: num(integ.MaxTimeScale, 1),
+    loadoutIssues,
     plugins: recordPlugins.length > 0 ? recordPlugins : JSON.parse(run.plugins),
     multiplayer: !!run.multiplayer || !!integ.MultiplayerDetected,
     moddedOptions: options(integ.ModdedOptions),
@@ -338,12 +410,14 @@ async function finishRun(env: Env, run: RunRow, d: any): Promise<Response> {
   const recordJson = JSON.stringify(rec);
   await env.DB.prepare(
     `UPDATE runs SET status = 'finished', finished_at = ?, character = ?, category = ?, subcategory = ?, ranked = ?, unranked_reasons = ?,
-       outcome = ?, max_depth = ?, deepest_biome = ?, game_time = ?, score = ?, multiplayer = ?, plugins = ?, record = ?, modded_options = ? WHERE id = ?`
+       outcome = ?, max_depth = ?, deepest_biome = ?, game_time = ?, score = ?, multiplayer = ?, plugins = ?, record = ?, modded_options = ?, real_time = ? WHERE id = ?`
   ).bind(Date.now(), Math.trunc(num(rec.Character)), result.category, result.subcategory, ranked ? 1 : 0, JSON.stringify(reasons),
     outcome, result.maxDepth, result.deepestBiome, result.gameTime, result.score, result.multiplayer ? 1 : 0,
-    JSON.stringify(result.plugins), recordJson.length <= MAX_BODY ? recordJson : null, JSON.stringify(options(integ.ModdedOptions)), run.id).run();
+    JSON.stringify(result.plugins), recordJson.length <= MAX_BODY ? recordJson : null, JSON.stringify(options(integ.ModdedOptions)),
+    rec.RealTime === undefined ? null : num(rec.RealTime), run.id).run();
 
-  return json({ score: result.score, category: result.category, subcategory: result.subcategory, ranked, reasons });
+  return json({ score: result.score, category: result.category, subcategory: result.subcategory, ranked, reasons,
+    categoryNotes: loadoutIssues.map((i) => "Loadout: " + i) });
 }
 
 interface EvalInput {
@@ -354,15 +428,20 @@ interface EvalInput {
   plugins: PluginInfo[];
   multiplayer: boolean;
   moddedOptions?: string[];
+  /** Highest time scale the client saw (other mods may go past the game's 25x); capped. */
+  maxTimeScale?: number;
+  /** Purchases that broke the loadout rules: Modded. */
+  loadoutIssues?: string[];
 }
 
 /** Cross-checks the reported facts against the checkpoints, then categorises and scores. */
 async function evaluate(env: Env, run: RunRow, r: EvalInput, add: (reason: string) => void) {
   const layers = (await env.DB.prepare("SELECT * FROM layers WHERE run_id = ? ORDER BY idx").bind(run.id).all<LayerRow>()).results;
-  const cat = categorise(r.plugins, r.multiplayer, await registry(env), r.moddedOptions ?? []);
+  const cat = categorise(r.plugins, r.multiplayer, await registry(env), r.moddedOptions ?? [], r.loadoutIssues ?? []);
   for (const g of cat.bannedMods) add("banned_mod:" + g);
 
   if (layers.length === 0) add("no_checkpoints");
+  const timeScale = Math.min(MAX_REPORTED_TIME_SCALE, Math.max(MAX_TIME_SCALE, r.maxTimeScale ?? 1));
   let deepestCheckpoint = -1;
   let maxTraveled = 0;
   let checkpointDepth = 0;
@@ -377,11 +456,11 @@ async function evaluate(env: Env, run: RunRow, r: EvalInput, add: (reason: strin
     if (prev) {
       if (l.game_time + 1 < prev.game_time) add("time_went_back");
       // In-game time may run up to MAX_TIME_SCALE times faster than real time (built-in time skip).
-      if (l.game_time - prev.game_time > ((l.received_at - prev.received_at) / 1000) * MAX_TIME_SCALE + 120) add("implausible_time");
+      if (l.game_time - prev.game_time > ((l.received_at - prev.received_at) / 1000) * timeScale + 120) add("implausible_time");
     }
     prev = l;
   }
-  if (r.gameTime > ((Date.now() - run.started_at) / 1000) * MAX_TIME_SCALE + 120) add("implausible_time");
+  if (r.gameTime > ((Date.now() - run.started_at) / 1000) * timeScale + 120) add("implausible_time");
 
   // Trust only what the checkpoints support.
   const deepestBiome = Math.min(r.deepestBiome, Math.max(deepestCheckpoint, 0));
@@ -432,12 +511,13 @@ export async function finaliseExpired(env: Env, now: number): Promise<number> {
       gameTime: last?.game_time ?? 0,
       plugins: JSON.parse(run.plugins),
       multiplayer: !!run.multiplayer,
+      loadoutIssues: JSON.parse(run.loadout_issues || "[]"),
     }, add);
     await env.DB.prepare(
       `UPDATE runs SET status = 'abandoned', finished_at = ?, category = ?, subcategory = ?, ranked = ?, unranked_reasons = ?,
-         outcome = 'Abandoned', max_depth = ?, deepest_biome = ?, game_time = ?, score = ? WHERE id = ?`
+         outcome = 'Abandoned', max_depth = ?, deepest_biome = ?, game_time = ?, score = ?, real_time = ? WHERE id = ?`
     ).bind(now, result.category, result.subcategory, reasons.length === 0 ? 1 : 0, JSON.stringify(reasons),
-      result.maxDepth, result.deepestBiome, result.gameTime, result.score, run.id).run();
+      result.maxDepth, result.deepestBiome, result.gameTime, result.score, last?.real_time ?? null, run.id).run();
     n++;
   }
   return n;
@@ -482,6 +562,7 @@ async function leaderboard(env: Env, url: URL): Promise<Response> {
       score: r.score,
       maxDepth: Math.floor(r.max_depth ?? 0),
       gameTime: Math.floor(r.game_time ?? 0),
+      realTime: r.real_time == null ? null : Math.floor(r.real_time),
       outcome: r.outcome,
       character: r.character,
       finishedAt: r.finished_at,
@@ -496,7 +577,7 @@ async function leaderboard(env: Env, url: URL): Promise<Response> {
 async function runDetails(env: Env, id: string): Promise<Response> {
   const r = await env.DB.prepare(
     `SELECT r.mode, r.period_id, r.difficulty, r.category, r.multiplayer, r.character, r.outcome, r.score, r.max_depth, r.deepest_biome,
-            r.game_time, r.ranked, r.plugins, r.modded_options, r.mod_version, r.game_version, r.finished_at, p.persona, p.avatar
+            r.game_time, r.real_time, r.ranked, r.plugins, r.modded_options, r.mod_version, r.game_version, r.finished_at, p.persona, p.avatar
      FROM runs r JOIN players p ON p.steam_id = r.steam_id
      WHERE r.id = ? AND r.hidden = 0 AND p.banned = 0 AND r.status IN ('finished', 'abandoned')`
   ).bind(id).first<any>();
@@ -505,9 +586,9 @@ async function runDetails(env: Env, id: string): Promise<Response> {
   const mods = (JSON.parse(r.plugins || "[]") as PluginInfo[])
     .map((p) => ({ name: p.name || p.guid, version: p.version ?? "", category: reg.get(p.guid) ?? "unknown" }))
     .sort((a, b) => a.name.localeCompare(b.name));
-  const layers = (await env.DB.prepare("SELECT biome_depth, game_time, max_depth FROM layers WHERE run_id = ? ORDER BY idx").bind(id)
-    .all<{ biome_depth: number; game_time: number; max_depth: number }>()).results
-    .map((l) => ({ biome: l.biome_depth, gameTime: Math.floor(l.game_time), maxDepth: Math.floor(l.max_depth) }));
+  const layers = (await env.DB.prepare("SELECT biome_depth, game_time, real_time, max_depth FROM layers WHERE run_id = ? ORDER BY idx").bind(id)
+    .all<{ biome_depth: number; game_time: number; real_time: number | null; max_depth: number }>()).results
+    .map((l) => ({ biome: l.biome_depth, gameTime: Math.floor(l.game_time), realTime: l.real_time == null ? null : Math.floor(l.real_time), maxDepth: Math.floor(l.max_depth) }));
   return json({
     id,
     persona: r.persona ?? "Player",
@@ -524,6 +605,7 @@ async function runDetails(env: Env, id: string): Promise<Response> {
     maxDepth: Math.floor(r.max_depth ?? 0),
     deepestBiome: r.deepest_biome,
     gameTime: Math.floor(r.game_time ?? 0),
+    realTime: r.real_time == null ? null : Math.floor(r.real_time),
     finishedAt: r.finished_at,
     modVersion: r.mod_version,
     gameVersion: r.game_version,
@@ -541,6 +623,26 @@ async function modRegistry(env: Env): Promise<Response> {
   const rows = (await env.DB.prepare("SELECT guid, name, category, note FROM mods ORDER BY name").all()).results;
   return new Response(JSON.stringify({ required: REQUIRED_MODS.map((r) => r.guid), mods: rows }), {
     headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=300" },
+  });
+}
+
+/**
+ * Leaderboard entries per board of up to four periods (the numbers on the page's buttons): players with a
+ * ranked run, so a player counts once per board however many attempts they made, exactly like the rows of
+ * the board. One row per period, solo / multiplayer, category, difficulty and generation (part).
+ */
+async function boardCounts(env: Env, url: URL): Promise<Response> {
+  const ids = (url.searchParams.get("periods") ?? "").split(",").filter((id) => periodById(id)).slice(0, 4);
+  if (ids.length === 0) throw new HttpError(400, "bad_period");
+  const rows = await env.DB.prepare(
+    `SELECT r.period_id AS period, r.multiplayer AS mp, r.category, r.difficulty, COUNT(DISTINCT r.steam_id) AS runs
+     FROM runs r JOIN players p ON p.steam_id = r.steam_id LEFT JOIN builds b ON b.build_key = r.build_key
+     WHERE r.period_id IN (${ids.map(() => "?").join(",")}) AND r.ranked = 1 AND r.hidden = 0 AND p.banned = 0
+       AND r.status IN ('finished', 'abandoned') AND (b.status IS NULL OR b.status <> 'pending')
+     GROUP BY r.period_id, r.multiplayer, r.category, r.difficulty, r.generation`
+  ).bind(...ids).all();
+  return new Response(JSON.stringify({ counts: rows.results }), {
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=60" },
   });
 }
 
@@ -626,13 +728,14 @@ async function admin(env: Env, req: Request, path: string, url: URL): Promise<Re
     if (!run) throw new HttpError(404, "run_not_found");
     delete run.token_hash;
     const layers = (await env.DB.prepare("SELECT * FROM layers WHERE run_id = ? ORDER BY idx").bind(m[1]).all()).results;
-    return json({ run, layers });
+    const loadouts = (await env.DB.prepare("SELECT idx, delivery, issues, received_at FROM loadouts WHERE run_id = ? ORDER BY idx").bind(m[1]).all()).results;
+    return json({ run, layers, loadouts });
   }
   if (method === "GET" && path === "/runs") {
     const period = url.searchParams.get("period") ?? periodAt("Daily", Date.now()).id;
     const rows = await env.DB.prepare(
       `SELECT r.id, r.steam_id, p.persona, r.mode, r.difficulty, r.status, r.category, r.multiplayer, r.ranked, r.unranked_reasons,
-              r.score, r.max_depth, r.game_time, r.outcome, r.hidden, r.started_at, r.finished_at
+              r.score, r.max_depth, r.game_time, r.real_time, r.outcome, r.hidden, r.started_at, r.finished_at, r.loadout_issues
        FROM runs r LEFT JOIN players p ON p.steam_id = r.steam_id WHERE r.period_id = ? ORDER BY r.started_at DESC LIMIT 300`
     ).bind(period).all();
     return json(rows.results);
@@ -642,6 +745,46 @@ async function admin(env: Env, req: Request, path: string, url: URL): Promise<Re
     await env.DB.prepare("UPDATE players SET banned = ? WHERE steam_id = ?").bind(d.banned === false ? 0 : 1, m[1]).run();
     return json({ ok: true });
   }
+  // Rule sets (loadout rules now; calendar events later).
+  if (method === "GET" && path === "/rule-sets") {
+    const rows = (await env.DB.prepare("SELECT * FROM rule_sets ORDER BY kind, (starts_on IS NOT NULL), starts_on DESC, mode, id").all()).results;
+    const now = Date.now();
+    const current: Record<string, unknown> = {};
+    for (const p of [periodAt("Daily", now), periodAt("Weekly", now)]) current[p.id] = (await resolveRules(env.DB, p.id))?.id ?? null;
+    return json({ ruleSets: rows, current });
+  }
+  if (method === "PUT" && path === "/rule-sets") {
+    const d = await body(req);
+    const name = str(d.name, 80);
+    if (!name) throw new HttpError(400, "bad_name", "A rule set needs a name.");
+    const mode = d.mode === "Daily" || d.mode === "Weekly" ? d.mode : null;
+    const date = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+    const startsOn = date(d.startsOn), endsOn = date(d.endsOn);
+    if (endsOn && !startsOn) throw new HttpError(400, "bad_dates", "An end date needs a start date.");
+    if (startsOn && endsOn && endsOn < startsOn) throw new HttpError(400, "bad_dates", "The end date is before the start date.");
+    let rules: unknown;
+    try {
+      rules = typeof d.rules === "string" ? JSON.parse(d.rules) : d.rules;
+    } catch (e) {
+      throw new HttpError(400, "bad_rules", "Rules are not valid JSON: " + String(e));
+    }
+    const problem = validateRules(rules);
+    if (problem) throw new HttpError(400, "bad_rules", problem);
+    const values = [name, mode, startsOn, endsOn, str(d.description, 500), JSON.stringify(rules), d.enabled === false ? 0 : 1, Date.now()];
+    if (Number.isInteger(d.id)) {
+      await env.DB.prepare("UPDATE rule_sets SET name = ?, mode = ?, starts_on = ?, ends_on = ?, description = ?, rules = ?, enabled = ?, updated_at = ? WHERE id = ?")
+        .bind(...values, d.id).run();
+      return json({ ok: true, id: d.id });
+    }
+    const r = await env.DB.prepare("INSERT INTO rule_sets (kind, name, mode, starts_on, ends_on, description, rules, enabled, updated_at) VALUES ('loadout', ?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(...values).run();
+    return json({ ok: true, id: r.meta.last_row_id });
+  }
+  if (method === "DELETE" && (m = /^\/rule-sets\/(\d+)$/.exec(path))) {
+    await env.DB.prepare("DELETE FROM rule_sets WHERE id = ?").bind(Number(m[1])).run();
+    return json({ ok: true });
+  }
+
   // Rating groundwork: preview the awards of a period, or write them now (also while rating_enabled is off).
   if (method === "GET" && path === "/rating/preview") {
     const id = url.searchParams.get("period") ?? "";
@@ -692,12 +835,12 @@ async function admin(env: Env, req: Request, path: string, url: URL): Promise<Re
 async function recategorise(env: Env, periodId?: string | null): Promise<number> {
   const reg = await registry(env);
   const sql = periodId
-    ? env.DB.prepare("SELECT id, plugins, multiplayer, unranked_reasons, modded_options FROM runs WHERE status IN ('finished', 'abandoned') AND period_id = ?").bind(periodId)
-    : env.DB.prepare("SELECT id, plugins, multiplayer, unranked_reasons, modded_options FROM runs WHERE status IN ('finished', 'abandoned') AND started_at > ?").bind(Date.now() - 8 * 86_400_000);
-  const rows = (await sql.all<{ id: string; plugins: string; multiplayer: number; unranked_reasons: string; modded_options: string }>()).results;
+    ? env.DB.prepare("SELECT id, plugins, multiplayer, unranked_reasons, modded_options, loadout_issues FROM runs WHERE status IN ('finished', 'abandoned') AND period_id = ?").bind(periodId)
+    : env.DB.prepare("SELECT id, plugins, multiplayer, unranked_reasons, modded_options, loadout_issues FROM runs WHERE status IN ('finished', 'abandoned') AND started_at > ?").bind(Date.now() - 8 * 86_400_000);
+  const rows = (await sql.all<{ id: string; plugins: string; multiplayer: number; unranked_reasons: string; modded_options: string; loadout_issues: string }>()).results;
   const updates: D1PreparedStatement[] = [];
   for (const r of rows) {
-    const cat = categorise(JSON.parse(r.plugins), !!r.multiplayer, reg, JSON.parse(r.modded_options || "[]"));
+    const cat = categorise(JSON.parse(r.plugins), !!r.multiplayer, reg, JSON.parse(r.modded_options || "[]"), JSON.parse(r.loadout_issues || "[]"));
     const reasons = (JSON.parse(r.unranked_reasons) as string[]).filter((x) => !x.startsWith("banned_mod:"));
     for (const g of cat.bannedMods) reasons.push("banned_mod:" + g);
     updates.push(env.DB.prepare("UPDATE runs SET category = ?, subcategory = ?, unranked_reasons = ?, ranked = ? WHERE id = ?")

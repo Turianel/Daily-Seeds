@@ -26,7 +26,7 @@ namespace DailySeeds.UI
              "+10 per metre on the way down (layers 1 to 10).\n" +
              "+20000 for finishing layer 10 and starting the climb back up.\n" +
              "+2000 for reaching an ending (the credits).\n" +
-             "-1 per second of in-game time. The game's own time skip is allowed and counts as in-game time.\n" +
+             "-1 per second of in-game time (what your character lived). The game's own time skip is allowed and counts in full. Loading screens and pauses do not count.\n" +
              "In Endless, depth is everything. Equal scores go to whoever finished first."),
 
             ("Saving and continuing",

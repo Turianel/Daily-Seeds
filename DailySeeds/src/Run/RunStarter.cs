@@ -191,6 +191,7 @@ namespace DailySeeds.Run
                 ServerClient.Enqueue("cancel", null, $"/v1/runs/{res.Body.Value<string>("runId")}/cancel", new { token = res.Body.Value<string>("token") });
                 yield break;
             }
+            var lr = res.Body["loadoutRules"] as Newtonsoft.Json.Linq.JObject;
             Arm(new RunRecord
             {
                 Mode = mode,
@@ -198,7 +199,9 @@ namespace DailySeeds.Run
                 Difficulty = difficulty,
                 RunSeed = res.Body.Value<string>("seed"),
                 ServerRunId = res.Body.Value<string>("runId"),
-                ServerToken = res.Body.Value<string>("token")
+                ServerToken = res.Body.Value<string>("token"),
+                LoadoutRules = lr?["rules"]?.ToString(Newtonsoft.Json.Formatting.None),
+                LoadoutRulesName = lr?.Value<string>("name")
             });
         }
 
@@ -237,6 +240,14 @@ namespace DailySeeds.Run
             }
             DebugLog.Info($"QoL Unknown seed set to {worldSeed}.");
 
+            // Prepared: the period's loadout rules go to CasPrepared before the world exists (contract API v2).
+            if (!ApplyLoadoutRules(record, out string loadoutError))
+            {
+                RunContext.DropPending("loadout rules refused");
+                Fail(loadoutError, offerOffline: false);
+                return;
+            }
+
             InvokingStartRun = true;
             try
             {
@@ -264,6 +275,31 @@ namespace DailySeeds.Run
                 ? "The run did not start (Casualties Together blocks single player)."
                 : "The run did not start. Finish the basic course first.";
             DebugLog.Warn(LastError);
+        }
+
+        /// <summary>
+        /// Hands the run's loadout rules to CasPrepared (or clears old ones: CasPrepared then locks its defaults).
+        /// False when the period has rules that CasPrepared cannot take: the run would not follow them.
+        /// </summary>
+        public static bool ApplyLoadoutRules(RunRecord record, out string error)
+        {
+            error = null;
+            if (!LoadoutBridge.Present) return true;
+            if (record.LoadoutRules == null)
+            {
+                LoadoutBridge.Clear();
+                return true;
+            }
+            if (!LoadoutBridge.TrySetRules(record.LoadoutRules, out string why))
+            {
+                error = LoadoutBridge.SupportsRules
+                    ? "CasPrepared refused this period's loadout rules: " + why
+                    : "This period has loadout rules: update CasPrepared (1.4 or newer).";
+                return false;
+            }
+            record.LoadoutRulesHash = LoadoutBridge.RulesHash;
+            DebugLog.Info($"Loadout rules '{record.LoadoutRulesName}' handed to CasPrepared ({record.LoadoutRulesHash}).");
+            return true;
         }
 
         public static void Cancel()

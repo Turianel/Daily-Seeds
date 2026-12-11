@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+- Prepared loadout rules (CasPrepared 1.4+, interop API v2): the server hands the period's rules (budget, prices, allowed items...) to CasPrepared for the run and checks every purchase. A purchase that breaks them moves the run to Modded, with a warning in game. The rules are shown in the MODS window and on the site; without server rules CasPrepared's defaults apply.
+- Site: a Mods tab lists every reviewed mod by category, with the current Prepared rules.
+- Tooltips no longer show through the guide, the mod window or the feedback popup. Windows other mods draw with IMGUI (Casualties Together's menus and skin browser, config managers...) are no longer clicked through: the seeded-run screen and the panorama sign ignore the mouse under them.
+- Admin: Runs / Mods / Settings tabs; rule sets (defaults per mode and dated events) in Settings; purchases and loadout problems in the run details.
+- Run time is kept by Daily Seeds: game seconds the character lived (scored) and real seconds the player spent. Loading screens and pauses count in neither, and continuing a save no longer turns slept-through hours into minutes. Time scales the game never uses are recorded with the run.
+- Leaderboards (game and site) show game time and real time; run details show both per layer.
+
 ## 0.2.3
 
 - Mod window: the QoL Unknown settings that change the category are listed first (on / off, Modded or not ranked), then the mods. Adjust as Vanilla / Modded also switches those settings off (no restart needed for them); Reset puts them back.

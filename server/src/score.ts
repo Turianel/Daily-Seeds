@@ -59,9 +59,11 @@ export interface Categorised {
  * gameplay mod is Modded). Unknown mods count as Modded; a banned mod makes the run unranked.
  * Multiplayer is not a category: it is the top level of the boards (runs.multiplayer).
  */
-export function categorise(plugins: PluginInfo[], _multiplayer: boolean, registry: Map<string, ModCategory>, moddedOptions: string[] = []): Categorised {
-  // Gameplay options of an otherwise allowed mod (e.g. QoL Unknown's "disable rad line") also mean Modded.
-  let modded = moddedOptions.length > 0;
+export function categorise(plugins: PluginInfo[], _multiplayer: boolean, registry: Map<string, ModCategory>, moddedOptions: string[] = [],
+  loadoutIssues: string[] = []): Categorised {
+  // Gameplay options of an otherwise allowed mod (e.g. QoL Unknown's "disable rad line") also mean Modded,
+  // and so does a loadout that broke the period's rules (LOADOUT_CONTRACT.md).
+  let modded = moddedOptions.length > 0 || loadoutIssues.length > 0;
   let prepared = false;
   const unknownMods: string[] = [];
   const bannedMods: string[] = [];

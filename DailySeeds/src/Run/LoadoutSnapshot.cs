@@ -33,7 +33,7 @@ namespace DailySeeds.Run
 
             var snapshot = new LoadoutSnapshot
             {
-                GameTime = WorldGeneration.TotalRunTime(),
+                GameTime = RunClock.GameSeconds,
                 Character = body.charType
             };
             if (body.skills != null)

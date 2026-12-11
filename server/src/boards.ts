@@ -14,6 +14,7 @@ export interface BoardRow {
   score: number;
   max_depth: number | null;
   game_time: number | null;
+  real_time: number | null;
   outcome: string | null;
   character: number | null;
   finished_at: number;
@@ -25,7 +26,7 @@ export interface BoardRow {
 export async function boardRows(db: D1Database, b: BoardKey, limit: number): Promise<BoardRow[]> {
   const rows = await db.prepare(
     `SELECT * FROM (
-       SELECT r.id, r.steam_id, r.score, r.max_depth, r.game_time, r.outcome, r.character, r.finished_at, p.persona, p.avatar,
+       SELECT r.id, r.steam_id, r.score, r.max_depth, r.game_time, r.real_time, r.outcome, r.character, r.finished_at, p.persona, p.avatar,
               ROW_NUMBER() OVER (PARTITION BY r.steam_id ORDER BY r.score DESC, r.finished_at ASC) AS best
        FROM runs r JOIN players p ON p.steam_id = r.steam_id
        LEFT JOIN builds b ON b.build_key = r.build_key

@@ -21,10 +21,21 @@ export const ADMIN_PAGE = `<!doctype html>
   tr.detail td { background: #101016; padding: 10px 14px; }
   .reasons { margin: 4px 0 8px; padding-left: 18px; } .reasons li { margin: 2px 0; }
   .cols { display: flex; flex-wrap: wrap; gap: 8px 40px; }
+  nav { display: flex; gap: 6px; margin: 12px 0 4px; border-bottom: 1px solid #333; }
+  nav button { border: 1px solid #333; border-bottom: none; padding: 6px 18px; background: #1b1b23; }
+  nav button.on { color: #ffc300; border-color: #ffc300; background: #14141a; }
+  .tab[hidden] { display: none; }
+  textarea { font: 12px ui-monospace, monospace; background: #111; color: #ddd; border: 1px solid #444; width: 100%; min-height: 220px; }
+  .form { display: grid; grid-template-columns: max-content 1fr; gap: 6px 10px; align-items: center; max-width: 900px; }
+  .tag { font-size: 12px; border: 1px solid #444; border-radius: 4px; padding: 0 5px; color: #aaa; }
+  .tag.live { color: #7c7; border-color: #3a6a3a; }
+  table.keys { max-width: 1100px; margin-top: 6px; } table.keys code { color: #ffc300; white-space: nowrap; }
 </style></head><body>
 <h1>Daily Seeds admin</h1>
 <p>Token <input id="token" type="password" size="40"> <button onclick="save()">Use</button> <span id="status" class="dim"></span></p>
+<nav id="tabs"><button data-tab="runs">Runs</button><button data-tab="mods">Mods</button><button data-tab="settings">Settings</button></nav>
 
+<section class="tab" id="tab-mods" hidden>
 <h2>Mod registry</h2>
 <p class="dim">vanilla = no effect on the category, prepared = Prepared category (loadout mods), modded = Modded category (default for unknown mods; wins over prepared), banned = unranked. Changes re-categorise the runs of the last 8 days. <b>Notes are public</b>: players see them in the in-game mod list.</p>
 <div class="tools"><input id="modq" placeholder="search GUID, name, note" size="32" oninput="renderMods()">
@@ -40,12 +51,56 @@ export const ADMIN_PAGE = `<!doctype html>
 <span>Set all shown to <select id="bulkcat"><option>vanilla</option><option>prepared</option><option selected>modded</option><option>banned</option></select>
 <button id="bulkbtn" onclick="bulk(this)">apply</button></span></div>
 <div class="scroll"><table id="seen"></table></div>
+</section>
+
+<section class="tab" id="tab-settings" hidden>
+<h2>Loadout rules (Prepared)</h2>
+<p class="dim">Rules CasPrepared gets for a seeded run (LOADOUT_CONTRACT.md). A period takes an <b>event</b> whose dates cover its start date, else the default of its mode, else the common default (mode: both); without any, CasPrepared's own defaults apply (budget 100). Name and description are public. Runs keep the rules they started with. Purchases that break them move the run to Modded.</p>
+<div class="scroll"><table id="rulesets"></table></div>
+<h3 id="rsformtitle">New rule set</h3>
+<div class="form">
+  <label>Name</label><input id="rsname" placeholder="e.g. Standard loadout, No guns week">
+  <label>Mode</label><select id="rsmode"><option value="">both</option><option>Daily</option><option>Weekly</option></select>
+  <label>Dates (UTC)</label><span><input id="rsfrom" type="date"> to <input id="rsto" type="date"> <span class="dim">empty start = default, empty end = open</span></span>
+  <label>Description</label><input id="rsdesc" placeholder="shown to players">
+  <label>Enabled</label><span><input id="rsenabled" type="checkbox" checked></span>
+  <label>Rules JSON</label><textarea id="rsrules"></textarea>
+</div>
+<p><button onclick="saveRuleSet()">Save rule set</button> <button onclick="newRuleSet()">New</button> <span id="rsmsg"></span></p>
+<details><summary class="dim">Rule keys</summary>
+<p class="dim">A missing key takes the CasPrepared default, not the player setting. Unknown keys are refused.</p>
+<table class="keys"><thead><tr><th>Key</th><th>Value</th><th>Default</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>version</code></td><td class="dim">number</td><td class="dim">required</td><td>Rules format. Always 1.</td></tr>
+<tr><td><code>provider</code></td><td class="dim">text</td><td class="dim">casprepared</td><td>Who gives items: casprepared, starterkits (needs Starter Kits) or none (a Prepared run without items).</td></tr>
+<tr><td><code>budget</code></td><td class="dim">number</td><td class="dim">100</td><td>Money for the first purchase.</td></tr>
+<tr><td><code>priceMultiplier</code></td><td class="dim">number</td><td class="dim">1</td><td>Multiplies every price. Must be 1 with allowOnly.</td></tr>
+<tr><td><code>allowOnly</code></td><td class="dim">true / false</td><td class="dim">false</td><td>true: only the items in prices can be bought, at exactly those prices (the server can check every order). false: the trader catalog plus prices and banned.</td></tr>
+<tr><td><code>prices</code></td><td class="dim">{ id: price }</td><td class="dim">{}</td><td>Item prices. A priced item is available even when traders do not sell it.</td></tr>
+<tr><td><code>banned</code></td><td class="dim">[ ids ]</td><td class="dim">[]</td><td>Items that cannot be bought.</td></tr>
+<tr><td><code>maxPerItem</code></td><td class="dim">1-50</td><td class="dim">50</td><td>Most of one item in a purchase.</td></tr>
+<tr><td><code>maxTotalItems</code></td><td class="dim">1-200</td><td class="dim">200</td><td>Most items in a purchase.</td></tr>
+<tr><td><code>maxDistance</code></td><td class="dim">number</td><td class="dim">100</td><td>Tiles from the spawn before the purchase closes.</td></tr>
+<tr><td><code>windowSeconds</code></td><td class="dim">seconds</td><td class="dim">300</td><td>Time to buy, 0 = no limit. Multiplayer only.</td></tr>
+<tr><td><code>crateLifetimeSeconds</code></td><td class="dim">seconds</td><td class="dim">300</td><td>How long the supply crate stays.</td></tr>
+<tr><td><code>repeatEnabled</code></td><td class="dim">true / false</td><td class="dim">false</td><td>Another purchase every few layers.</td></tr>
+<tr><td><code>repeatEveryLayers</code></td><td class="dim">number</td><td class="dim">3</td><td>Layers between repeat purchases.</td></tr>
+<tr><td><code>repeatBudget</code></td><td class="dim">number</td><td class="dim">0</td><td>Budget of a repeat purchase, 0 = same as budget.</td></tr>
+<tr><td><code>randomCondition</code></td><td class="dim">true / false</td><td class="dim">false</td><td>Items arrive in random condition (not seeded: differs between players).</td></tr>
+<tr><td><code>conditionMinPercent / conditionMaxPercent</code></td><td class="dim">0-100</td><td class="dim">50 / 100</td><td>Range of item condition with randomCondition.</td></tr>
+<tr><td><code>wetChancePercent</code></td><td class="dim">0-100</td><td class="dim">10</td><td>Chance that an item arrives wet, with randomCondition.</td></tr>
+<tr><td><code>fillMinPercent / fillMaxPercent</code></td><td class="dim">0-100</td><td class="dim">30 / 100</td><td>Fill of magazines, guns and liquid containers, with randomCondition.</td></tr>
+<tr><td><code>quickstartCrate</code></td><td class="dim">true / false</td><td class="dim">true</td><td>Runs that start below the first layer get a random crate (not seeded).</td></tr>
+<tr><td><code>quickstartRandomCondition</code></td><td class="dim">true / false</td><td class="dim">true</td><td>That crate's items in random condition.</td></tr>
+<tr><td><code>starterKitsPhysical</code></td><td class="dim">true / false</td><td class="dim">true</td><td>Starter Kits gives physical items.</td></tr>
+</tbody></table></details>
 
 <h2>Game builds</h2>
 <p class="dim">A new game build is decided by comparing its first layer with the current build (same seed, same tiles = minor patch). If there is nothing to compare yet it stays pending (its runs are hidden from boards); decide it here. "New generation" closes the running boards and starts new ones with fresh Daily attempts.</p>
 <div class="wrap"><table id="builds"></table></div>
 <p>Minimum mod version for ranked runs <input id="minmod" placeholder="e.g. 0.1.0" size="10"> <button onclick="saveMinMod()">Save</button> <span class="dim">empty = any</span> <span id="minmodmsg"></span></p>
+</section>
 
+<section class="tab" id="tab-runs">
 <h2>Runs</h2>
 <div class="tools">Period <select id="period" onchange="runs()"></select> <button onclick="runs()">Reload</button>
  <button onclick="call('POST','/finalise').then(r=>msg('finalised '+r.finalised))">Finalise expired</button>
@@ -54,11 +109,19 @@ export const ADMIN_PAGE = `<!doctype html>
  <span id="runcount" class="dim"></span></div>
 <p class="dim">Click a run for its details.</p>
 <div class="scroll"><table id="runs"></table></div>
+</section>
 
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const js = (v) => esc(JSON.stringify(v));
+function showTab(name) {
+  document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== 'tab-' + name; });
+  document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
+  sessionStorage.setItem('ds-admin-tab', name);
+}
+document.querySelectorAll('#tabs button').forEach((b) => { b.onclick = () => showTab(b.dataset.tab); });
+showTab(sessionStorage.getItem('ds-admin-tab') || 'runs');
 let token = sessionStorage.getItem('ds-admin') || '';
 $('token').value = token;
 function msg(t, err) { $('status').textContent = t; $('status').className = err ? 'err' : 'dim'; }
@@ -153,6 +216,7 @@ async function loadMods() {
 
 async function load() {
   await loadMods();
+  await ruleSets();
   await builds();
   await periods();
   await runs();
@@ -188,6 +252,50 @@ async function saveMinMod() {
   $('minmodmsg').textContent = 'saving...';
   try { await call('PUT', '/settings/min_mod_version', { value: v }); } catch (e) { $('minmodmsg').textContent = 'not saved'; return; }
   $('minmodmsg').textContent = 'saved: ' + (v || 'any version'); msg('minimum mod version: ' + (v || 'any'));
+}
+
+// ---- rule sets (loadout rules)
+let ruleSetRows = [], ruleSetCurrent = {}, editingRuleSet = null;
+const DEFAULT_RULES = JSON.stringify({ version: 1, provider: 'casprepared', budget: 150 }, null, 2);
+async function ruleSets() {
+  const d = await call('GET', '/rule-sets');
+  ruleSetRows = d.ruleSets; ruleSetCurrent = d.current;
+  const live = new Set(Object.values(ruleSetCurrent).filter((x) => x != null));
+  const usedBy = (id) => Object.keys(ruleSetCurrent).filter((p) => ruleSetCurrent[p] === id).join(', ');
+  $('rulesets').innerHTML = '<thead><tr><th>Name</th><th>Kind</th><th>Mode</th><th>Dates</th><th>Rules</th><th>Status</th><th></th></tr></thead><tbody>' +
+    (ruleSetRows.length ? ruleSetRows.map((r) => {
+      let rules = {}; try { rules = JSON.parse(r.rules); } catch (e) {}
+      const summary = 'budget ' + (rules.budget ?? 100) + (rules.allowOnly ? ', only ' + Object.keys(rules.prices || {}).length + ' items' : '') + (rules.provider && rules.provider !== 'casprepared' ? ', ' + rules.provider : '');
+      return '<tr><td>' + esc(r.name) + '<div class="dim">' + esc(r.description || '') + '</div></td><td>' + (r.starts_on ? 'event' : 'default') + '</td><td>' + esc(r.mode || 'both') +
+        '</td><td class="dim">' + esc(r.starts_on ? r.starts_on + ' - ' + (r.ends_on || 'open') : '') + '</td><td class="dim">' + esc(summary) + '</td><td>' +
+        (!r.enabled ? '<span class="tag">off</span>' : live.has(r.id) ? '<span class="tag live">now: ' + esc(usedBy(r.id)) + '</span>' : '') +
+        '</td><td style="white-space:nowrap"><button onclick="editRuleSet(' + r.id + ')">edit</button> <button onclick="delRuleSet(this,' + r.id + ')">remove</button></td></tr>';
+    }).join('') : '<tr><td class="dim" colspan="7">no rule sets: the CasPrepared defaults apply</td></tr>') + '</tbody>';
+  if (editingRuleSet === null && !$('rsrules').value) $('rsrules').value = DEFAULT_RULES;
+}
+function newRuleSet() {
+  editingRuleSet = null; $('rsformtitle').textContent = 'New rule set';
+  $('rsname').value = ''; $('rsmode').value = ''; $('rsfrom').value = ''; $('rsto').value = ''; $('rsdesc').value = ''; $('rsenabled').checked = true;
+  $('rsrules').value = DEFAULT_RULES; $('rsmsg').textContent = '';
+}
+function editRuleSet(id) {
+  const r = ruleSetRows.find((x) => x.id === id); if (!r) return;
+  editingRuleSet = id; $('rsformtitle').textContent = 'Edit: ' + r.name;
+  $('rsname').value = r.name; $('rsmode').value = r.mode || ''; $('rsfrom').value = r.starts_on || ''; $('rsto').value = r.ends_on || '';
+  $('rsdesc').value = r.description || ''; $('rsenabled').checked = !!r.enabled;
+  try { $('rsrules').value = JSON.stringify(JSON.parse(r.rules), null, 2); } catch (e) { $('rsrules').value = r.rules; }
+  $('rsmsg').textContent = ''; $('rsname').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+async function saveRuleSet() {
+  const body = { id: editingRuleSet ?? undefined, name: $('rsname').value.trim(), mode: $('rsmode').value || null, startsOn: $('rsfrom').value || null,
+    endsOn: $('rsto').value || null, description: $('rsdesc').value.trim(), enabled: $('rsenabled').checked, rules: $('rsrules').value };
+  try { const r = await call('PUT', '/rule-sets', body); editingRuleSet = r.id; $('rsmsg').className = 'ok'; $('rsmsg').textContent = 'saved'; }
+  catch (e) { $('rsmsg').className = 'err'; $('rsmsg').textContent = $('status').textContent; return; }
+  ruleSets();
+}
+async function delRuleSet(btn, id) {
+  if (btn.dataset.armed !== '1') { btn.dataset.armed = '1'; btn.textContent = 'confirm'; return; }
+  await call('DELETE', '/rule-sets/' + id); if (editingRuleSet === id) newRuleSet(); ruleSets();
 }
 
 // ---- runs
@@ -257,12 +365,24 @@ async function toggleRun(tr) {
     '<div class="cols"><div><b>' + (reasons.length ? 'Why it is not ranked' : 'Ranked') + '</b>' +
     (reasons.length ? '<ul class="reasons">' + reasons.map((x) => '<li>' + esc(reasonText(x)) + ' <span class="dim">' + esc(x) + '</span></li>').join('') + '</ul>' : '<p class="dim">no reasons</p>') +
     '<div class="dim">Started ' + esc(when(r.started_at)) + ', finished ' + esc(when(r.finished_at)) + (r.finished_at ? ' (' + Math.round((r.finished_at - r.started_at) / 60000) + ' min real time)' : '') +
-    '<br>Run ' + esc(r.id) + '<br>SteamID ' + esc(r.steam_id) + '<br>Outcome ' + esc(r.outcome || '-') + ', game time ' + Math.floor((r.game_time || 0) / 60) + ' min, layers ' + d.layers.length +
+    '<br>Run ' + esc(r.id) + '<br>SteamID ' + esc(r.steam_id) + '<br>Outcome ' + esc(r.outcome || '-') + ', game time ' + Math.floor((r.game_time || 0) / 60) + ' min, played ' + (r.real_time == null ? '?' : Math.floor(r.real_time / 60) + ' min') + ', layers ' + d.layers.length +
     '<br>Mod ' + esc(d.run.mod_version || '?') + ', game ' + esc(d.run.game_version || '?') + '</div>' +
     '<p><button onclick="event.stopPropagation(); hide(' + js(r.id) + ',' + (!r.hidden) + ')">' + (r.hidden ? 'unhide' : 'hide') + ' run</button> ' +
     '<button onclick="event.stopPropagation(); ban(this,' + js(r.steam_id) + ')">ban player</button></p></div>' +
     '<div><b>Mods (' + plugins.length + ')</b><ul class="reasons">' + plugins.map((p) => '<li class="cat-' + esc(regCat(p.guid)) + '">' + esc(p.name || p.guid) + ' <span class="dim">' + esc(p.version || '') + ' · ' + esc(regCat(p.guid)) + '</span></li>').join('') + '</ul>' +
-    (opts.length ? '<b>QoL options</b><div class="dim">' + esc(opts.join(', ')) + '</div>' : '') + '</div></div>';
+    (opts.length ? '<b>QoL options</b><div class="dim">' + esc(opts.join(', ')) + '</div>' : '') + '</div>' + loadoutHtml(d) + '</div>';
+}
+function loadoutHtml(d) {
+  let issues = [], rules = null;
+  try { issues = JSON.parse(d.run.loadout_issues || '[]'); } catch (e) {}
+  try { rules = d.run.loadout_rules ? JSON.parse(d.run.loadout_rules) : null; } catch (e) {}
+  const buys = d.loadouts || [];
+  if (!rules && !buys.length && !issues.length) return '';
+  return '<div><b>Loadout</b><div class="dim">Rules: ' + esc(rules ? rules.name : "CasPrepared's defaults") + '</div>' +
+    (issues.length ? '<div class="err">Moved to Modded:</div><ul class="reasons">' + issues.map((i) => '<li class="err">' + esc(i) + '</li>').join('') + '</ul>' : '') +
+    buys.map((b) => { let x = {}; try { x = JSON.parse(b.delivery); } catch (e) {}
+      return '<div class="dim">' + esc(x.kind || '?') + (x.local === false ? ' (other player)' : '') + ', layer ' + ((x.layer ?? 0) + 1) + ': ' + esc(x.cost) + ' of ' + esc(x.budget) + ' - ' +
+        esc((x.items || []).map((i) => i.count + 'x ' + i.id).join(', ')) + '</div>'; }).join('') + '</div>';
 }
 async function hide(id, hidden) { await call('POST', '/runs/' + id + '/hide', { hidden }); runs(); }
 // Two clicks: the first arms the button, the second bans.

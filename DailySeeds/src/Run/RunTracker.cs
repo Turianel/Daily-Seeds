@@ -20,6 +20,7 @@ namespace DailySeeds.Run
 
         private void Update()
         {
+            RunClock.Tick();
             if (!RunContext.Active) return;
             _pollTimer -= Time.unscaledDeltaTime;
             if (_pollTimer > 0f) return;
@@ -31,6 +32,7 @@ namespace DailySeeds.Run
                 PlayerCamera.main.DoAlert(RunContext.PendingAlert);
                 RunContext.PendingAlert = null;
             }
+            LoadoutBridge.Poll(r);
             if (QolOptions.Merge(r.Integrity))
                 DebugLog.Warn("QoL Unknown gameplay option switched on during the seeded run (" +
                               string.Join(", ", r.Integrity.ModdedOptions) + "): this run goes to the Modded leaderboards.");
@@ -64,7 +66,7 @@ namespace DailySeeds.Run
             if (w.biomeDepth > r.DeepestBiome) r.DeepestBiome = w.biomeDepth;
 
             if (r.StartLoadout != null && r.SettledLoadout == null
-                && WorldGeneration.TotalRunTime() - r.StartLoadout.GameTime >= Plugin.LoadoutGraceSeconds.Value)
+                && RunClock.GameSeconds - r.StartLoadout.GameTime >= Plugin.LoadoutGraceSeconds.Value)
             {
                 r.SettledLoadout = LoadoutSnapshot.Capture();
                 DebugLog.Verbose($"Settled loadout: {r.SettledLoadout?.Items.Count ?? 0} item(s)");
@@ -118,10 +120,9 @@ namespace DailySeeds.Run
             WorldGeneration w = WorldGeneration.world;
             PlayerCamera cam = PlayerCamera.main;
             r.Outcome = outcome;
-            r.GameTime = WorldGeneration.TotalRunTime();
+            RunClock.Flush(); // GameTime / RealTime are the run clock's totals
             if (w != null)
             {
-                r.RealTime = SaveSystem.savedRunTime + w.realTimeElapsed;
                 if (cam != null && cam.body != null)
                 {
                     r.FinalDepthMeters = w.PlayerTotalDepthMeters();

@@ -15,7 +15,7 @@ namespace DailySeeds
     {
         public const string Guid = "dailyseeds.cu";
         public const string Name = "Daily Seeds";
-        public const string Version = "0.2.3";
+        public const string Version = "0.3.0";
 
         /// <summary>
         /// Version of the mod's seeding logic (determinism patches, layer seed formula). Bump it only when a
@@ -80,6 +80,7 @@ namespace DailySeeds
             var harmony = new Harmony(ModInfo.Guid);
             harmony.PatchAll(typeof(Plugin).Assembly);
             StartMethodSeeder.PatchAll(harmony);
+            ForeignGui.Patch(harmony);
 
             // The game destroys the BepInEx manager object shortly after start (with the default
             // HideManagerGameObject = false), so per-frame components live on our own persistent object.

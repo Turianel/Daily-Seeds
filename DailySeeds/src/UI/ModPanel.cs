@@ -365,7 +365,11 @@ namespace DailySeeds.UI
                     if (moddedOptions.Count > 0) sb.AppendLine($"{moddedOptions.Count} QoL Unknown setting(s) change the rules (listed first).");
                     if (other > 0) sb.AppendLine($"{other} mod(s) are not on the Vanilla list. Hover a mod for the reviewer's note.");
                     break;
-                case BuildCategory.Prepared: sb.AppendLine("Loadout mods put runs on the Prepared boards."); break;
+                case BuildCategory.Prepared:
+                    sb.AppendLine("Loadout mods put runs on the Prepared boards. A loadout that breaks the period's rules moves the run to Modded.");
+                    foreach (var rule in ModCheck.LoadoutRules)
+                        sb.AppendLine($"<color=#80c0ff>{(rule.Key.StartsWith("W-") ? "Weekly" : "Daily")} rules: <noparse>{rule.Value}</noparse></color>");
+                    break;
                 default: sb.AppendLine("Every mod is allowed on the Vanilla boards."); break;
             }
             if (unrankedOptions.Count > 0)

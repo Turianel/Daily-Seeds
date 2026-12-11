@@ -28,6 +28,7 @@ namespace DailySeeds.UI
         public static SeedMenuScreen Instance { get; private set; }
         public static bool IsOpen => Instance != null && Instance._root != null && Instance._root.gameObject.activeSelf;
 
+
         private RectTransform _root, _content;
         private TextMeshProUGUI _notes, _lbTitle, _startText;
         private LeaderboardPanel _board;
@@ -639,7 +640,9 @@ namespace DailySeeds.UI
             PreRunScript menu = PreRunScript.instance;
             if (menu != null && menu.startedLoading) return;
 
-            if (Input.GetKeyDown(KeyCode.Escape) && GuideShown) CloseGuide();
+            // Another mod's modal window (IMGUI) over the screen takes Escape for itself.
+            if (ForeignGui.ModalOpen) { /* leave Escape to it */ }
+            else if (Input.GetKeyDown(KeyCode.Escape) && GuideShown) CloseGuide();
             else if (Input.GetKeyDown(KeyCode.Escape) && _mods.Shown) _mods.Back();
             else if (Input.GetKeyDown(KeyCode.Escape) && !RunStarter.Connecting) Back();
             CheckStartOutcome();

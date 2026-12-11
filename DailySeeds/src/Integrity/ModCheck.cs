@@ -103,7 +103,26 @@ namespace DailySeeds.Integrity
                 DebugLog.Verbose($"Mod registry: {Registry.Count} mods.");
                 Changed?.Invoke();
             });
+            // Loadout rules of the current periods, so a Prepared player sees them before starting.
+            ServerClient.Instance.Get("/v1/loadout", res =>
+            {
+                if (!res.Ok || !(res.Body["periods"] is JObject periods)) return;
+                LoadoutRules.Clear();
+                foreach (JProperty p in periods.Properties())
+                {
+                    var r = p.Value as JObject;
+                    LoadoutRules[p.Name] = r == null
+                        ? "CasPrepared's default rules (budget 100)"
+                        : $"{r.Value<string>("name")}: budget {r.Value<int>("budget")}" +
+                          (r.Value<bool>("allowOnly") ? $", only {(r["prices"] as JObject)?.Count ?? 0} items" : "") +
+                          (r.Value<string>("provider") == "none" ? ", no items" : "");
+                }
+                Changed?.Invoke();
+            });
         }
+
+        /// <summary>Period id -> one-line summary of its loadout rules (current Daily and Weekly).</summary>
+        public static readonly Dictionary<string, string> LoadoutRules = new Dictionary<string, string>(StringComparer.Ordinal);
 
         /// <summary>Loaded plugins, plus mods Daily Seeds disabled that are no longer loaded.</summary>
         public static List<ModLine> Lines()

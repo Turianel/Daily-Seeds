@@ -4,6 +4,7 @@ import { fnv1a64, layerSeed, splitMix64, toHex } from "../src/seedmath.ts";
 import { periodAt, periodById } from "../src/periods.ts";
 import { categorise, missingRequired, score } from "../src/score.ts";
 import { ratingPoints } from "../src/rating.ts";
+import { checkDelivery, validateRules } from "../src/loadout.ts";
 
 // Values taken from a real client log (BepInEx/LogOutput.log).
 test("seed math matches the C# client", () => {
@@ -57,4 +58,30 @@ test("rating points (placeholder table)", () => {
   assert.equal(ratingPoints(10, 50, "Daily"), 1);
   assert.equal(ratingPoints(11, 50, "Daily"), 0);
   assert.equal(ratingPoints(1, 50, "Weekly"), 75);
+});
+
+test("loadout rules validation", () => {
+  assert.equal(validateRules({ version: 1, budget: 150 }), null);
+  assert.equal(validateRules({ version: 2 }), "version must be 1");
+  assert.match(validateRules({ version: 1, budgett: 1 }) ?? "", /unknown rule/);
+  assert.match(validateRules({ version: 1, allowOnly: true }) ?? "", /allowOnly/);
+  assert.equal(validateRules({ version: 1, allowOnly: true, prices: { bandage: 5 } }), null);
+});
+
+test("loadout purchase check", () => {
+  const rules = { version: 1, budget: 150, allowOnly: true, prices: { bandage: 5, pistol: 60 }, maxPerItem: 10 };
+  const ok = { rulesHash: "h", kind: "first", budget: 150, cost: 80, items: [{ id: "bandage", count: 4, unitPrice: 5, cost: 20 }, { id: "pistol", count: 1, unitPrice: 60, cost: 60 }] };
+  assert.deepEqual(checkDelivery(rules, "h", ok), []);
+  assert.ok(checkDelivery(rules, "h", { ...ok, cost: 200, items: [{ id: "pistol", count: 3, unitPrice: 60, cost: 180 }] }).some((i) => i.startsWith("over budget")));
+  assert.ok(checkDelivery(rules, "h", { ...ok, items: [{ id: "rifle", count: 1, unitPrice: 80, cost: 80 }] }).some((i) => i.includes("allowed list")));
+  assert.ok(checkDelivery(rules, "h", { ...ok, rulesHash: null }).some((i) => i.includes("did not use")));
+  assert.ok(checkDelivery(rules, "h", { ...ok, rulesHash: "other" }).some((i) => i.includes("changed")));
+  // no server rules: CasPrepared's defaults (budget 100)
+  assert.deepEqual(checkDelivery(null, null, { rulesHash: null, kind: "first", budget: 100, cost: 90, items: [{ id: "x", count: 2, unitPrice: 45, cost: 90 }] }), []);
+  assert.ok(checkDelivery(null, null, { rulesHash: null, kind: "repeat", budget: 100, cost: 10, items: [] }).includes("repeat purchase not allowed"));
+});
+
+test("a broken loadout means Modded", () => {
+  const reg = new Map<string, any>([["com.casprepared.loadout", "prepared"]]);
+  assert.equal(categorise([{ guid: "com.casprepared.loadout" }], false, reg, [], ["over budget (160 of 150)"]).category, "modded");
 });

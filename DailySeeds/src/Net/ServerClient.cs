@@ -187,6 +187,19 @@ namespace DailySeeds.Net
             }
             if (item.Kind == "layer" && res.Body?.Value<bool?>("replayed") == true)
                 DebugLog.Warn("Server: this layer was already played in this run (older save loaded); the run is unranked.");
+            if (item.Kind == "loadout" && res.Body?["issues"] is JArray issues && issues.Count > 0)
+            {
+                List<string> list = issues.ToObject<List<string>>();
+                string msg = "This purchase breaks the period's loadout rules (" + string.Join("; ", list) + "). The run moves to the Modded leaderboards.";
+                DebugLog.Warn(msg);
+                RunRecord current = RunContext.Current;
+                if (current != null && current.RunId == item.RunId)
+                {
+                    foreach (string i in list)
+                        if (!current.LoadoutIssues.Contains(i)) current.LoadoutIssues.Add(i);
+                    RunContext.PendingAlert = msg;
+                }
+            }
             if (item.Kind != "finish") return;
 
             var verdict = new ServerVerdict
@@ -195,7 +208,8 @@ namespace DailySeeds.Net
                 Category = res.Body?.Value<string>("category"),
                 Subcategory = res.Body?.Value<string>("subcategory"),
                 Ranked = res.Body?.Value<bool?>("ranked") ?? false,
-                Reasons = res.Body?["reasons"]?.ToObject<List<string>>() ?? new List<string>()
+                Reasons = res.Body?["reasons"]?.ToObject<List<string>>() ?? new List<string>(),
+                CategoryNotes = res.Body?["categoryNotes"]?.ToObject<List<string>>() ?? new List<string>()
             };
             RunStorage.UpdateServerVerdict(item.RunId, verdict);
             DebugLog.Info($"Server: score {verdict.Score}, {verdict.Category}{(verdict.Subcategory != null ? "/" + verdict.Subcategory : "")}, " +
