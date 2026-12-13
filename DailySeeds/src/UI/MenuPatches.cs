@@ -15,6 +15,8 @@ namespace DailySeeds.UI
         [HarmonyPostfix]
         private static void PreRunStartPostfix(PreRunScript __instance)
         {
+            // QoL may add generation patches after Daily Seeds loaded: skip any new ones too.
+            Integrity.QolNeutralizer.Apply(Plugin.Harmony);
             try
             {
                 UiKit.Init(__instance);

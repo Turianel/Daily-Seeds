@@ -45,9 +45,15 @@ namespace DailySeeds.Run
                 reason = "Main menu not ready";
                 return false;
             }
-            if (!QolSeedProbe.Present)
+            if (QolGate.Missing)
             {
-                reason = "QoL Unknown is required for seeded runs. Install it.";
+                reason = "This QoL Unknown version cannot leave seeded worlds alone. Update QoL Unknown or disable it.";
+                return false;
+            }
+            var worldGen = QolOptions.WorldGenerationOn();
+            if (worldGen.Count > 0)
+            {
+                reason = $"QoL Unknown setting \"{string.Join("\", \"", worldGen)}\" changes world generation. Turn it off (MODS window: Adjust) to start a seeded run.";
                 return false;
             }
             if (Connecting)
@@ -229,16 +235,6 @@ namespace DailySeeds.Run
                           (record.Offline ? " [offline, unranked]" : $" [server run {record.ServerRunId}]") +
                           (string.IsNullOrEmpty(Plugin.SeedOverride.Value) ? "" : " [seed override]"));
 
-            // QoL Unknown generates the world: give it our seed before its StartRun hook would pick a random one.
-            // Also in multiplayer: Casualties Together loads the world later, and QoL keeps the seed until then.
-            int worldSeed = RunContext.WorldSeedOf(record);
-            if (!QolSeedProbe.TrySetSeed(worldSeed))
-            {
-                RunContext.DropPending("QoL Unknown did not accept the seed");
-                Fail("QoL Unknown did not accept the world seed. Update QoL Unknown or report this.", offerOffline: false);
-                return;
-            }
-            DebugLog.Info($"QoL Unknown seed set to {worldSeed}.");
 
             // Prepared: the period's loadout rules go to CasPrepared before the world exists (contract API v2).
             if (!ApplyLoadoutRules(record, out string loadoutError))

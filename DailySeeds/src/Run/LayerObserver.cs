@@ -6,12 +6,14 @@ using DailySeeds.Determinism;
 namespace DailySeeds.Run
 {
     /// <summary>
-    /// Records one layer's generation: a tile hash after every stage, and the layer fingerprint taken
-    /// when FinishWorldGeneration is about to start. That moment is in the same frame as entity
-    /// placement, before the fade-in lets the simulation (liquids, physics, AI) run.
+    /// Records one layer's generation: a tile hash after every stage, and the layer fingerprint taken right
+    /// after WorldPlaceEntities, in the same frame as entity placement: before loot rolled in Start(), the mini
+    /// barrels of FinishWorldGeneration and the simulation (liquids, physics, AI). Other mods may wrap
+    /// FinishWorldGeneration under another name (QoL Unknown does), so that stage is only the fallback.
     /// </summary>
     internal sealed class LayerObserver : IGenerationObserver
     {
+        private const string EntitiesStage = "WorldPlaceEntities";
         private const string FinishStage = "FinishWorldGeneration";
 
         private readonly WorldGeneration _world;
@@ -40,6 +42,7 @@ namespace DailySeeds.Run
             string hash = WorldFingerprint.HashBlocks(_world);
             _entry.Stages.Add(stage + ":" + hash);
             DebugLog.Verbose($"  stage {stage,-28} blocks={hash}");
+            if (!_captured && stage == EntitiesStage) Capture();
         }
 
         public void OnCompleted()
@@ -47,7 +50,7 @@ namespace DailySeeds.Run
             if (!RunContext.Active) return;
             if (!_captured)
             {
-                DebugLog.Warn("FinishWorldGeneration was not seen; fingerprint taken at the end of generation.");
+                DebugLog.Warn("WorldPlaceEntities / FinishWorldGeneration were not seen; fingerprint taken at the end of generation.");
                 Capture();
             }
 

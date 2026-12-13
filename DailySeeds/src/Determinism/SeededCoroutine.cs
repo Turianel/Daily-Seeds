@@ -36,12 +36,20 @@ namespace DailySeeds.Determinism
 
         public object Current { get; private set; }
 
-        /// <summary>Starts the private stream from the current Random state (already seeded for the layer).</summary>
-        public SeededCoroutine(IEnumerator inner, IGenerationObserver observer)
+        /// <summary>True while a seeded generation step runs (StageSeeder seeds stages only then).</summary>
+        public static bool InGeneration => _depth > 0;
+
+        private static int _depth;
+
+        /// <summary>Starts the private stream from <paramref name="seed"/>; StageSeeder reseeds it at every stage.</summary>
+        public SeededCoroutine(IEnumerator inner, int seed, IGenerationObserver observer)
         {
             _stack.Push(inner);
             _observer = observer;
+            Random.State outer = Random.state;
+            Random.InitState(seed);
             _state = Random.state;
+            Random.state = outer;
         }
 
         /// <summary>
@@ -62,6 +70,7 @@ namespace DailySeeds.Determinism
 
             Random.State outer = Random.state;
             Random.state = _state;
+            _depth++;
             try
             {
                 while (_stack.Count > 0)
@@ -85,6 +94,7 @@ namespace DailySeeds.Determinism
             }
             finally
             {
+                _depth--;
                 _state = Random.state;
                 Random.state = outer;
             }

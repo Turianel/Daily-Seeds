@@ -48,7 +48,7 @@ namespace DailySeeds.Determinism
 
             foreach (Type type in types)
             {
-                // WorldGeneration.Start is seeded by QoL Unknown.
+                // WorldGeneration.Start is seeded by DeterminismPatches.WorldStartPrefix.
                 if (type == typeof(WorldGeneration) || type.IsAbstract || type.ContainsGenericParameters) continue;
                 if (!typeof(MonoBehaviour).IsAssignableFrom(type)) continue;
 

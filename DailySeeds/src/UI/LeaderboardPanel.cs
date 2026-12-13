@@ -55,11 +55,18 @@ namespace DailySeeds.UI
         private TextMeshProUGUI _detailsText;
         private string _detailsId;
 
+        /// <summary>
+        /// Every board of one period and difficulty (solo / multiplayer x category), from one request to
+        /// /v1/leaderboard/all. Tabs and Solo / Multiplayer switch locally; a board is fetched again only after
+        /// <see cref="RefreshSeconds"/>, so clicking around sends no requests.
+        /// </summary>
+        private static readonly Dictionary<string, (JObject body, float at)> Boards = new Dictionary<string, (JObject, float)>();
+
         private int _tab;
         private RunMode _mode;
         private string _periodId, _difficulty;
         private string _shownKey;
-        private float _fetchedAt = -999f;
+        private string _loadingKey;
         private int _request;
 
         public void Build(RectTransform area)
@@ -154,44 +161,59 @@ namespace DailySeeds.UI
             _mine.rectTransform.offsetMax = new Vector2(0f, 190f);
         }
 
-        /// <summary>Board to show; fetched again when it changes or after a minute.</summary>
+        /// <summary>Board to show; fetched when its period or difficulty was not loaded in the last minute.</summary>
         public void Show(RunMode mode, string periodId, string difficulty)
         {
             _mode = mode;
             _periodId = periodId;
             _difficulty = difficulty;
-            Refresh(force: false);
+            Refresh();
         }
 
-        public void Invalidate() => _shownKey = null;
+        /// <summary>
+        /// The seeded-run screen was opened (maybe after a run): boards older than <see cref="MinRefetchSeconds"/>
+        /// are loaded again, so opening and closing the screen repeatedly does not send requests either.
+        /// </summary>
+        public void Invalidate()
+        {
+            foreach (string k in Boards.Where(b => Time.unscaledTime - b.Value.at > MinRefetchSeconds).Select(b => b.Key).ToList())
+                Boards.Remove(k);
+            _shownKey = null;
+        }
+
+        private const float MinRefetchSeconds = 10f;
+
+        /// <summary>When a board last failed to load: not asked again sooner than <see cref="MinRefetchSeconds"/>.</summary>
+        private static readonly Dictionary<string, float> Failed = new Dictionary<string, float>();
+
+        private string BoardsKey => $"{_periodId}/{_difficulty}";
 
         private void SelectTab(int index)
         {
             _tab = index;
-            Refresh(force: true);
+            Refresh();
         }
 
         private void SelectPlay(bool multiplayer)
         {
             _multiplayer = multiplayer;
-            Refresh(force: true);
+            Refresh();
         }
 
         private void Update()
         {
-            if (_periodId != null && Time.unscaledTime - _fetchedAt > RefreshSeconds) Refresh(force: true);
+            if (_periodId != null && _loadingKey == null && Boards.TryGetValue(BoardsKey, out var b) && Time.unscaledTime - b.at > RefreshSeconds)
+                Refresh();
         }
 
-        private void Refresh(bool force)
+        private void Refresh()
         {
             if (_periodId == null) return;
             string key = $"{_multiplayer}/{_periodId}/{_tab}/{_difficulty}";
             for (int i = 0; i < _tabs.Length; i++) _tabTexts[i].color = i == _tab ? UiKit.Gold : UiKit.Dim;
             for (int i = 0; i < 2; i++) _playTexts[i].color = (i == 1) == _multiplayer ? UiKit.Gold : UiKit.Dim;
-            if (!force && key == _shownKey) return;
             if (key != _shownKey) CloseDetails();
             _shownKey = key;
-            _fetchedAt = Time.unscaledTime;
             ShowMine();
 
             if (!ServerClient.Enabled || ServerClient.Instance == null)
@@ -200,29 +222,55 @@ namespace DailySeeds.UI
                 _status.text = "Server disabled in the config (Server.Enabled).";
                 return;
             }
-            _status.text = "Loading...";
-            string category = Tabs[_tab].category;
+            string boardsKey = BoardsKey;
+            bool cached = Boards.TryGetValue(boardsKey, out var hit);
+            if (cached) ShowBoard(hit.body);
+            if (cached && Time.unscaledTime - hit.at <= RefreshSeconds) return;
+            if (_loadingKey == boardsKey) return; // already on its way
+            if (!cached && Failed.TryGetValue(boardsKey, out float failedAt) && Time.unscaledTime - failedAt < MinRefetchSeconds) return; // error stays shown
+            if (!cached)
+            {
+                SetRows(null);
+                _status.text = "Loading...";
+            }
+
+            _loadingKey = boardsKey;
             int request = ++_request;
-            string path = $"/v1/leaderboard?multiplayer={(_multiplayer ? 1 : 0)}&period={Uri.EscapeDataString(_periodId)}&category={category}" +
-                          $"&difficulty={_difficulty}&limit={MaxRows}";
+            string path = $"/v1/leaderboard/all?period={Uri.EscapeDataString(_periodId)}&difficulty={_difficulty}&limit={MaxRows}";
             ServerClient.Instance.Get(path, res =>
             {
-                if (request != _request || this == null) return; // a newer request replaced it
-                if (!res.Ok)
+                if (this == null) return;
+                if (request == _request) _loadingKey = null;
+                if (res.Ok)
+                {
+                    Boards[boardsKey] = (res.Body, Time.unscaledTime);
+                    Failed.Remove(boardsKey);
+                }
+                else if (!cached) Failed[boardsKey] = Time.unscaledTime;
+                else
+                    Boards[boardsKey] = (hit.body, Time.unscaledTime); // keep the old rows; try again later
+                if (request != _request || BoardsKey != boardsKey) return; // another board is shown now
+                if (res.Ok) ShowBoard(res.Body);
+                else if (!cached)
                 {
                     SetRows(null);
                     _status.text = res.Unreachable ? "Leaderboard server unreachable." : "Leaderboard error: " + res.Message;
-                    return;
                 }
-                var entries = res.Body["entries"] as JArray;
-                SetRows(entries);
-                bool final = res.Body.Value<bool?>("final") ?? false;
-                var parts = res.Body["parts"] as JArray;
-                string part = parts != null && parts.Count > 1
-                    ? $"Game updated this period: part {parts.Values<int>().ToList().IndexOf(res.Body.Value<int>("generation")) + 1} of {parts.Count}. "
-                    : "";
-                _status.text = part + (entries == null || entries.Count == 0 ? "No ranked runs yet. Be the first." : final ? "Final results." : "");
             });
+        }
+
+        /// <summary>Shows the selected Solo / Multiplayer board and category from a loaded period.</summary>
+        private void ShowBoard(JObject body)
+        {
+            var entries = body["boards"]?[$"{(_multiplayer ? 1 : 0)}/{Tabs[_tab].category}"] as JArray;
+            if (_detailsId == null) SetRows(entries);
+            else _entries = entries;
+            bool final = body.Value<bool?>("final") ?? false;
+            var parts = body["parts"] as JArray;
+            string part = parts != null && parts.Count > 1
+                ? $"Game updated this period: part {parts.Values<int>().ToList().IndexOf(body.Value<int>("generation")) + 1} of {parts.Count}. "
+                : "";
+            _status.text = part + (entries == null || entries.Count == 0 ? "No ranked runs yet. Be the first." : final ? "Final results." : "");
         }
 
         private void SetRows(JArray entries)

@@ -30,8 +30,16 @@ export function score(r: ScoreInput): number {
   return Math.max(0, s);
 }
 
-/** Mods every seeded run needs: QoL Unknown generates the world from the run seed. */
-export const REQUIRED_MODS: { guid: string; name: string }[] = [{ guid: "org.bepinex.plugins.qol_unknown", name: "QoL Unknown" }];
+/** Mods every seeded run needs. Empty since determinism 4: Daily Seeds seeds the world alone (QoL is optional). */
+export const REQUIRED_MODS: { guid: string; name: string }[] = [];
+
+/**
+ * QoL Unknown options that change world generation (v6ilmenite: the alpha versions' ilmenite blocks). A seeded run
+ * cannot start with one, and one reported by the finished run makes it unranked, whichever list the client put it in
+ * (0.3.x clients report it as a Modded option).
+ */
+export const WORLDGEN_OPTIONS = ["qol.game.v6ilmenite"];
+export const worldGenOptions = (options: string[]): string[] => options.filter((o) => WORLDGEN_OPTIONS.includes(o));
 
 /** Names of the required mods missing from a plugin list. */
 export function missingRequired(plugins: PluginInfo[]): string[] {

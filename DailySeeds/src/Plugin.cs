@@ -15,25 +15,25 @@ namespace DailySeeds
     {
         public const string Guid = "dailyseeds.cu";
         public const string Name = "Daily Seeds";
-        public const string Version = "0.3.0";
+        public const string Version = "0.4.0";
 
         /// <summary>
         /// Version of the mod's seeding logic (determinism patches, layer seed formula). Bump it only when a
         /// change makes the same seed produce a different world: the server then treats it like a game
         /// update that changed generation. Interface fixes keep it, so players on older builds are unaffected.
         /// </summary>
-        public const int DeterminismVersion = 3;
+        public const int DeterminismVersion = 4;
     }
 
     [BepInPlugin(ModInfo.Guid, ModInfo.Name, ModInfo.Version)]
     [BepInDependency("CasualtiesMP", BepInDependency.DependencyFlags.SoftDependency)]
-    // QoL Unknown is required for seeded runs (it generates the world), but Daily Seeds still loads without it so
-    // the menu can say so. Soft dependency only to load after it.
+    // QoL Unknown is optional: loaded first so its world-seeding check can be switched off (Integrity/QolGate).
     [BepInDependency(Integrity.QolSeedProbe.Guid, BepInDependency.DependencyFlags.SoftDependency)]
     public sealed class Plugin : BaseUnityPlugin
     {
         internal static ManualLogSource Log;
         internal static RunTracker Tracker;
+        internal static Harmony Harmony;
 
         internal static ConfigEntry<string> SeedSalt;
         internal static ConfigEntry<string> SeedOverride;
@@ -77,10 +77,13 @@ namespace DailySeeds
             MenuButtonPlacement = Config.Bind("UI", "MenuButtonRect", "",
                 "Seeded-runs button on the main menu panorama: 'layer;x;y;width;height' in parallax-layer units. Empty = default position.");
 
-            var harmony = new Harmony(ModInfo.Guid);
+            var harmony = Harmony = new Harmony(ModInfo.Guid);
             harmony.PatchAll(typeof(Plugin).Assembly);
             StartMethodSeeder.PatchAll(harmony);
             ForeignGui.Patch(harmony);
+            StageSeeder.PatchAll(harmony);
+            Integrity.QolGate.Patch(harmony);
+            Integrity.QolNeutralizer.Apply(harmony);
 
             // The game destroys the BepInEx manager object shortly after start (with the default
             // HideManagerGameObject = false), so per-frame components live on our own persistent object.

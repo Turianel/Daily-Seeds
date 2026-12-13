@@ -25,8 +25,7 @@
     "readme": "release/thunderstore/README.md",
     "icon": "release/thunderstore/icon.png",
     "dependencies": [
-      "BepInEx-BepInExPack-5.4.2305",
-      "Jimmyking-QoL_Unknown-1.1.5"
+      "BepInEx-BepInExPack-5.4.2305"
     ],
     "repository": "https://thunderstore.io",
     "community": "casualties-unknown",

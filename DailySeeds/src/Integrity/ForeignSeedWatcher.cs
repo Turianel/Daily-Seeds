@@ -31,7 +31,8 @@ namespace DailySeeds.Integrity
         {
             try
             {
-                if (e.Source?.SourceName != QolSource) return;
+                // With its world seeding switched off (QolGate), QoL's own random seed no longer reaches the world.
+                if (e.Source?.SourceName != QolSource || QolGate.Active) return;
                 string text = e.Data?.ToString();
                 if (text == null || !text.StartsWith(QolSeedMessage, StringComparison.Ordinal)) return;
                 Pending = true;

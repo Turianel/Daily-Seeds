@@ -55,6 +55,10 @@ export const LEADERBOARD_PAGE = `<!doctype html>
   td.guid { color: var(--dim); font: 12px ui-monospace, monospace; white-space: normal; word-break: break-all; }
   td.reason { white-space: normal; color: var(--dim); }
   footer { color: var(--dim); font-size: 13px; margin-top: 28px; }
+  .timers { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 14px; }
+  .timer { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; }
+  .timer .k { margin-right: 8px; }
+  .timer b { color: var(--text); font-variant-numeric: tabular-nums; font-weight: 600; }
 </style></head><body><div class="wrap">
 <h1>DAILY SEEDS</h1>
 <div class="sub">Casualties: Unknown. Everyone plays the same world.</div>
@@ -70,6 +74,7 @@ export const LEADERBOARD_PAGE = `<!doctype html>
 </div>
 
 <div id="view-boards">
+<div class="timers" id="timers"></div>
 <div class="bar" id="play"></div>
 <div class="bar" id="modes"></div>
 <div class="bar"><label>Period</label><select id="period"></select></div>
@@ -111,6 +116,27 @@ function buttons(el, items, isOn, onClick) {
 }
 const fmtTime = (s) => { s = Math.max(0, s | 0); const h = (s / 3600) | 0, m = ((s % 3600) / 60) | 0, x = s % 60; return (h ? h + ':' : '') + String(m).padStart(h ? 2 : 1, '0') + ':' + String(x).padStart(2, '0'); };
 const periodLabel = (id) => id.startsWith('D-') ? 'Daily ' + id.slice(2) : id.startsWith('W-') ? 'Weekly ' + id.slice(2) : id;
+
+// ---- time left in the current Daily and Weekly (server clock; the page reloads the periods when one ends)
+let periodEnds = null, clockSkew = 0;
+const fmtLeft = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)), d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  return (d ? d + 'd ' : '') + String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ':' + String(x).padStart(2, '0'); };
+async function loadTimers() {
+  try {
+    const p = await (await fetch('/v1/periods')).json();
+    clockSkew = p.now - Date.now();
+    periodEnds = [['Daily', p.daily], ['Weekly', p.weekly]];
+  } catch { periodEnds = null; }
+  tick();
+}
+function tick() {
+  if (!periodEnds) { $('timers').innerHTML = ''; return; }
+  const now = Date.now() + clockSkew;
+  if (periodEnds.some(([, p]) => now >= p.end)) { periodEnds = null; setTimeout(() => { loadTimers(); init(); }, 3000); return; }
+  $('timers').innerHTML = periodEnds.map(([label, p]) => '<div class="timer"><span class="k">' + label + '</span>' + esc(periodLabel(p.id)) +
+    ' ends in <b>' + fmtLeft(p.end - now) + '</b></div>').join('');
+}
+setInterval(tick, 1000);
 
 async function init() {
   const h = await (await fetch('/v1/periods/history')).json();
@@ -157,14 +183,12 @@ async function load() {
     (it) => it.k === state.cat, (it) => { state.cat = it.k; load(); });
   buttons($('diffs'), DIFFS.map(([k, l]) => ({ k, label: l, n: count((r) => r.period === state.period && r.mp === mp && r.category === state.cat && r.difficulty === k) })),
     (it) => it.k === state.difficulty, (it) => { state.difficulty = it.k; load(); });
-  const params = new URLSearchParams({ period: state.period, multiplayer: state.mp, category: state.cat, difficulty: state.difficulty, limit: '100' });
-  if (state.generation) params.set('generation', state.generation);
   history.replaceState(null, '', '?' + new URLSearchParams({ mp: state.mp, period: state.period, cat: state.cat, difficulty: state.difficulty, ...(state.generation ? { part: state.generation } : {}) }));
-  $('rows').innerHTML = '<tr><td class="empty" colspan="8">Loading...</td></tr>';
   showBoardRules();
-  let d;
-  try { d = await (await fetch('/v1/leaderboard?' + params)).json(); } catch { $('note').textContent = 'Could not load the leaderboard.'; return; }
-  if (d.error) { $('note').textContent = d.message || d.error; $('rows').innerHTML = ''; return; }
+  const all = await loadBoards();
+  if (!all) return;
+  if (all.error) { $('note').textContent = all.message || all.error; $('rows').innerHTML = ''; return; }
+  const d = { ...all, entries: (all.boards && all.boards[state.mp + '/' + state.cat]) || [] };
   const parts = d.parts || [];
   buttons($('parts'), parts.map((g, i) => ({ g, label: 'Part ' + (i + 1) })), (it) => it.g === d.generation, (it) => { state.generation = String(it.g); load(); });
   $('note').textContent = (parts.length ? 'The game was updated during this period and world generation changed, so the period has several parts. ' : '') + (d.final ? 'Final results.' : 'In progress.');
@@ -174,6 +198,23 @@ async function load() {
     '<td class="' + (e.outcome && e.outcome.startsWith('Ending') ? 'ending' : '') + '">' + esc(RESULTS[e.outcome] || e.outcome) + '</td><td>' + esc(CHARS[e.character] ?? '') + '</td></tr>').join('')
     : '<tr><td class="empty" colspan="8">No ranked runs yet.</td></tr>';
   document.querySelectorAll('tr.entry').forEach((tr) => { tr.onclick = () => toggleDetails(tr); });
+}
+
+// Every board of one period, difficulty and part in one request (solo / multiplayer x category), kept for a minute:
+// switching Solo / Multiplayer or the category sends nothing.
+const boardCache = {};
+async function loadBoards() {
+  const params = new URLSearchParams({ period: state.period, difficulty: state.difficulty, limit: '100' });
+  if (state.generation) params.set('generation', state.generation);
+  const key = params.toString();
+  const hit = boardCache[key];
+  if (hit && Date.now() - hit.at < 60000) return hit.data;
+  $('rows').innerHTML = '<tr><td class="empty" colspan="8">Loading...</td></tr>';
+  try {
+    const data = await (await fetch('/v1/leaderboard/all?' + key)).json();
+    if (!data.error) boardCache[key] = { at: Date.now(), data };
+    return data;
+  } catch { $('note').textContent = 'Could not load the leaderboard.'; return null; }
 }
 
 // Run details: opened under the clicked row, fetched once per run.
@@ -278,5 +319,6 @@ function renderMods() {
     '</td><td class="guid">' + esc(m.guid) + '</td></tr>').join('') : '<tr><td class="empty" colspan="3">' + (q ? 'No mods match.' : 'No mods in this category.') + '</td></tr>';
 }
 
+loadTimers();
 init();
 </script></body></html>`;

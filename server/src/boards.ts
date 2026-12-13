@@ -47,3 +47,29 @@ export async function periodBoards(db: D1Database, periodId: string): Promise<Bo
   ).bind(periodId).all<{ multiplayer: number; category: string; difficulty: string; generation: number }>();
   return rows.results.map((r) => ({ periodId, ...r }));
 }
+
+export interface AllBoardRow extends BoardRow {
+  multiplayer: number;
+  category: string;
+}
+
+/**
+ * The top of every board of one period, difficulty and generation (solo / multiplayer x category) in one query:
+ * best run per player and board, at most `limit` rows per board. The game shows them all from one request.
+ */
+export async function allBoardRows(db: D1Database, periodId: string, difficulty: string, generation: number, limit: number): Promise<AllBoardRow[]> {
+  const rows = await db.prepare(
+    `SELECT * FROM (
+       SELECT *, ROW_NUMBER() OVER (PARTITION BY multiplayer, category ORDER BY score DESC, finished_at ASC) AS place FROM (
+         SELECT r.id, r.steam_id, r.multiplayer, r.category, r.score, r.max_depth, r.game_time, r.real_time, r.outcome, r.character,
+                r.finished_at, p.persona, p.avatar,
+                ROW_NUMBER() OVER (PARTITION BY r.multiplayer, r.category, r.steam_id ORDER BY r.score DESC, r.finished_at ASC) AS best
+         FROM runs r JOIN players p ON p.steam_id = r.steam_id
+         LEFT JOIN builds b ON b.build_key = r.build_key
+         WHERE r.period_id = ? AND r.difficulty = ? AND r.generation = ? AND r.ranked = 1 AND r.hidden = 0
+           AND p.banned = 0 AND r.status IN ('finished', 'abandoned') AND (b.status IS NULL OR b.status <> 'pending'))
+       WHERE best = 1)
+     WHERE place <= ? ORDER BY multiplayer, category, place`
+  ).bind(periodId, difficulty, generation, limit).all<AllBoardRow>();
+  return rows.results;
+}

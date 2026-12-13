@@ -56,7 +56,7 @@ namespace DailySeeds.Integrity
         private static readonly Dictionary<string, Entry> Registry = new Dictionary<string, Entry>(StringComparer.Ordinal);
         private static readonly HashSet<string> RequiredGuids = new HashSet<string>(StringComparer.Ordinal);
         /// <summary>Base mods besides the required ones: Casualties Together and CUCoreLib.</summary>
-        private static readonly HashSet<string> CoreGuids = new HashSet<string>(StringComparer.Ordinal) { "CasualtiesMP", "net.cucorelib" };
+        private static readonly HashSet<string> CoreGuids = new HashSet<string>(StringComparer.Ordinal) { "CasualtiesMP", "net.cucorelib", QolSeedProbe.Guid };
 
         private static bool _loading;
         private static float _fetchedAt = -1f;
@@ -156,7 +156,7 @@ namespace DailySeeds.Integrity
 
         private static void Classify(ModLine line)
         {
-            line.Required = RequiredGuids.Contains(line.Guid) || line.Guid == QolSeedProbe.Guid;
+            line.Required = RequiredGuids.Contains(line.Guid);
             line.Core = line.Self || line.Required || CoreGuids.Contains(line.Guid);
             if (line.Self)
             {

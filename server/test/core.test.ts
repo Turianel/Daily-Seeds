@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fnv1a64, layerSeed, splitMix64, toHex } from "../src/seedmath.ts";
 import { periodAt, periodById } from "../src/periods.ts";
-import { categorise, missingRequired, score } from "../src/score.ts";
+import { categorise, missingRequired, score, worldGenOptions } from "../src/score.ts";
 import { ratingPoints } from "../src/rating.ts";
 import { checkDelivery, validateRules } from "../src/loadout.ts";
 
@@ -48,9 +48,13 @@ test("categories from the registry", () => {
   assert.equal(categorise([{ guid: "net.cucorelib" }], false, reg, ["qol.game.disableradline"]).category, "modded");
 });
 
-test("QoL Unknown is required", () => {
-  assert.deepEqual(missingRequired([{ guid: "net.cucorelib" }]), ["QoL Unknown"]);
-  assert.deepEqual(missingRequired([{ guid: "org.bepinex.plugins.qol_unknown" }]), []);
+test("no mod is required (QoL Unknown is optional again)", () => {
+  assert.deepEqual(missingRequired([{ guid: "net.cucorelib" }]), []);
+});
+
+test("QoL options that change world generation are caught", () => {
+  assert.deepEqual(worldGenOptions(["qol.game.disableradline", "qol.game.v6ilmenite"]), ["qol.game.v6ilmenite"]);
+  assert.deepEqual(worldGenOptions(["qol.game.minigameqol"]), []);
 });
 
 test("rating points (placeholder table)", () => {

@@ -14,7 +14,7 @@ Public leaderboard: <https://dailyseeds.dailyseeds-server.workers.dev/leaderboar
 ## Requirements
 
 - Steam version of the game: the leaderboard signs you in with Steam. Without a connection you can still play offline, but those runs are not ranked.
-- **QoL Unknown** (installed automatically as a dependency): it generates the seeded world.
+- Recommended: **QoL Unknown**. Not required: the world is the same with or without it.
 - Optional: **Casualties: Together** for multiplayer seeded runs. Only the host needs Daily Seeds.
 
 ## How to play

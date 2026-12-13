@@ -35,7 +35,20 @@ namespace DailySeeds.Integrity
         {
             if (_resolved) return;
             _resolved = true;
-            Type t = AccessTools.TypeByName(RegistryType);
+            // Not AccessTools.TypeByName: it logs a warning on every install without CUCoreLib.
+            Type t = null;
+            foreach (Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                try
+                {
+                    t = asm.GetType(RegistryType, false);
+                }
+                catch
+                {
+                    // dynamic or broken assembly
+                }
+                if (t != null) break;
+            }
             if (t == null) return;
             _settings = t.GetProperty("Settings", BindingFlags.Public | BindingFlags.Static);
             _get = t.GetMethods(BindingFlags.Public | BindingFlags.Static)

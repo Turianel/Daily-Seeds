@@ -30,6 +30,8 @@ namespace DailySeeds.UI
             ("cancel", "Drop an armed seeded run that has not started yet."),
             ("qol", "QoL Unknown: every qol.* game setting with its value, and its seeded-run state."),
             ("world", "Mod world settings registered through CUCoreLib, with current and default values."),
+            ("patches", "patches [owner|all]: Harmony patches on world generation (default: QoL Unknown's), with their kind."),
+            ("override", "override <text> | off: seed override for offline test runs (same text = same worlds); no value shows it."),
             ("menu", "menu open | layers | edit | reset: seeded-run screen and the panorama button placement."),
             ("verbose", "verbose on|off: detailed trace in the console and log."),
             ("console", "console on|off: mirror the mod's messages to this console.")
@@ -45,7 +47,7 @@ namespace DailySeeds.UI
             var fill = new Dictionary<int, List<string>>
             {
                 [0] = Subs.Select(s => s.sub).ToList(),
-                [1] = new List<string> { "daily", "all", "on", "off", "open", "layers", "edit", "reset" }
+                [1] = new List<string> { "daily", "all", "on", "off", "open", "layers", "edit", "reset", "qol", "test1" }
             };
             ConsoleScript.Commands.Add(new Command(Name, "Daily Seeds debug commands. 'dr help' lists them.", Execute, fill,
                 ("subcommand", "help, status, seed, hash, layers, attempts, reset, cancel, menu, verbose, console"),
@@ -56,6 +58,7 @@ namespace DailySeeds.UI
         {
             string sub = args.Length > 1 ? args[1].ToLowerInvariant() : "help";
             string value = args.Length > 2 ? args[2].ToLowerInvariant() : null;
+            string raw = args.Length > 2 ? string.Join(" ", args.Skip(2)) : null;
             switch (sub)
             {
                 case "help":
@@ -102,6 +105,12 @@ namespace DailySeeds.UI
                     break;
                 case "qol":
                     Qol();
+                    break;
+                case "patches":
+                    Patches(value ?? "qol");
+                    break;
+                case "override":
+                    Override(raw);
                     break;
                 case "cancel":
                     if (RunContext.Pending == null) DebugLog.Reply("Nothing armed.");
@@ -176,6 +185,48 @@ namespace DailySeeds.UI
             DebugLog.Reply($"Saves: suspends={r.Suspends} loads={r.SaveLoads} modsChanged={r.Integrity.ModsChangedOnResume} afterPeriodEnd={r.Integrity.ResumedAfterPeriodEnd} restoredCopy={r.Integrity.SaveRestoreSuspected}");
             foreach (ResumeEntry e in r.Resumes)
                 DebugLog.Reply($"    resume {e.Utc:yyyy-MM-dd HH:mm} #{e.Suspends}: " + (e.Notes.Count == 0 ? "ok" : string.Join("; ", e.Notes)));
+        }
+
+        /// <summary>
+        /// Harmony patches on WorldGeneration (and its iterator classes) whose owner contains <paramref name="filter"/>:
+        /// what another mod changes in world generation, from Harmony's own records of the loaded patches.
+        /// </summary>
+        private static void Patches(string filter)
+        {
+            bool all = filter == "all";
+            int n = 0;
+            foreach (System.Reflection.MethodBase m in Harmony.GetAllPatchedMethods().OrderBy(x => x.DeclaringType?.FullName).ThenBy(x => x.Name))
+            {
+                Type t = m.DeclaringType;
+                if (t != typeof(WorldGeneration) && t?.DeclaringType != typeof(WorldGeneration)) continue;
+                HarmonyLib.Patches info = Harmony.GetPatchInfo(m);
+                if (info == null) continue;
+                string target = (t == typeof(WorldGeneration) ? "WorldGeneration" : "WorldGeneration+" + t.Name) + "." + m.Name;
+                foreach (var (kind, list) in new[] { ("prefix", info.Prefixes), ("postfix", info.Postfixes), ("transpiler", info.Transpilers), ("finalizer", info.Finalizers) })
+                    foreach (Patch p in list)
+                    {
+                        if (!all && p.owner.IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                        DebugLog.Reply($"{target}: {kind} {p.owner} -> {p.PatchMethod.DeclaringType?.FullName}.{p.PatchMethod.Name} (priority {p.priority})");
+                        n++;
+                    }
+            }
+            DebugLog.Reply($"{n} patch(es) on world generation" + (all ? "." : $" from owners matching '{filter}'."));
+        }
+
+        /// <summary>Debug.SeedOverride from the console (saved in the config like any setting).</summary>
+        private static void Override(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                DebugLog.Reply(string.IsNullOrEmpty(Plugin.SeedOverride.Value)
+                    ? "Seed override off: runs use the period's seed."
+                    : $"Seed override '{Plugin.SeedOverride.Value}': offline test runs, same text = same worlds. 'dr override off' to stop.");
+                return;
+            }
+            Plugin.SeedOverride.Value = text.Trim().Equals("off", StringComparison.OrdinalIgnoreCase) ? "" : text.Trim();
+            DebugLog.Reply(string.IsNullOrEmpty(Plugin.SeedOverride.Value)
+                ? "Seed override off."
+                : $"Seed override set to '{Plugin.SeedOverride.Value}'. The next seeded run starts offline on it.");
         }
 
         private static void Layers()

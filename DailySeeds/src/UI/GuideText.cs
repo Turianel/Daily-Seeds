@@ -43,7 +43,7 @@ namespace DailySeeds.UI
              "The MODS button (bottom left) shows where your current mods put a run, and can turn off the mods that keep you off a board.\n" +
              "4. <color=#ffc300>Difficulty</color>.\n" +
              "Daily attempts are counted separately for solo and multiplayer.\n" +
-             "QoL Unknown is required: it generates the seeded world. With its default options the run stays Vanilla; its gameplay options put the run on the Modded boards."),
+             "QoL Unknown is supported: the world is the same with or without it. With its default options the run stays Vanilla; its gameplay options put the run on the Modded boards."),
 
             ("Fair play",
              "A run is not ranked if cheats or console commands that disable achievements were used, if multiplayer cheats (the lobby rule sv_cheats) were on, if the run settings differ from the chosen preset, " +

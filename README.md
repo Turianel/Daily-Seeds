@@ -18,14 +18,13 @@ Public leaderboard: <https://dailyseeds.dailyseeds-server.workers.dev/leaderboar
 
 ## Installation
 
-**With a mod manager (Thunderstore / r2modman):** install Daily Seeds; BepInEx and QoL Unknown come with it.
+**With a mod manager (Thunderstore / r2modman):** install Daily Seeds; BepInEx comes with it.
 
 **By hand (GitHub or Nexus Mods):**
 
 1. Install [BepInEx 5](https://github.com/BepInEx/BepInEx/releases) (x64, Mono) in the game folder.
-2. Install **QoL Unknown**. It is required: it generates the seeded world.
-3. Download [`DailySeeds.zip`](../../releases/latest/download/DailySeeds.zip) (latest release; older ones are in [Releases](../../releases)).
-4. Extract it into `Casualties Unknown/BepInEx/plugins/`, so you get `BepInEx/plugins/DailySeeds/DailySeeds.dll`.
+2. Download [`DailySeeds.zip`](../../releases/latest/download/DailySeeds.zip) (latest release; older ones are in [Releases](../../releases)).
+3. Extract it into `Casualties Unknown/BepInEx/plugins/`, so you get `BepInEx/plugins/DailySeeds/DailySeeds.dll`.
 
 You need the Steam version of the game, because the leaderboard signs you in with Steam. Without a connection you can still play offline, but those runs are not ranked.
 
@@ -79,7 +78,7 @@ A run is **not ranked** in any of these cases:
 
 The game has no seeds of its own. Daily Seeds makes world generation deterministic:
 
-- **Generation.** QoL Unknown generates each layer from the run's world seed, which Daily Seeds hands to it.
+- **Generation.** Every generation step of a layer is seeded from the run seed and the layer, so a drill pod or a mod rolling extra random numbers does not shift the rest of the world. With QoL Unknown installed, its own seeding is switched off during seeded runs, so the world is the same with or without it.
 - **Spawned objects.** Objects that roll their contents on spawn (corpses, loot and so on) use the same per-layer seed.
 - **Run seed.** The server hands out the run seed for each period and difficulty.
 
@@ -109,7 +108,7 @@ Nothing else is collected.
 | CUCoreLib | Fine (Vanilla) |
 | Safe Spawn Fix | Fine (Vanilla) |
 | Casualties: Prepared, Starter Kits | Prepared boards |
-| QoL Unknown | **Required.** It generates the seeded world. Default options stay Vanilla; its gameplay options mean Modded |
+| QoL Unknown | Recommended, not required. Default options stay Vanilla; its gameplay options mean Modded; V6 ilmenite generation changes the world and is not allowed |
 | Other gameplay mods | Modded boards |
 
 ### For mod authors

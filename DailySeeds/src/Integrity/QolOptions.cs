@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 
 namespace DailySeeds.Integrity
 {
@@ -19,9 +20,25 @@ namespace DailySeeds.Integrity
             "qol.game.disablelineofsight",
             "qol.game.preventcreaturegriefing",
             "qol.game.nanotechrealtime",
-            "qol.game.v6ilmenite",
             "qol.game.minigameqol" // easier locks and shorter codes
         };
+
+        /// <summary>
+        /// Options that change world generation (v6ilmenite adds the alpha versions' ilmenite blocks): the seed would
+        /// no longer give everyone the same world. A seeded run cannot start with them, and one switched on during a run
+        /// makes it unranked (decided by the user, 2026-12-13).
+        /// </summary>
+        public static readonly string[] WorldGeneration =
+        {
+            "qol.game.v6ilmenite"
+        };
+
+        /// <summary>Labels of the world-generation options switched on now (empty when none or no QoL).</summary>
+        public static List<string> WorldGenerationOn()
+        {
+            Enabled(out _, out List<string> unranked);
+            return unranked.Where(o => System.Array.IndexOf(WorldGeneration, o) >= 0).Select(o => Labels[o]).ToList();
+        }
 
         /// <summary>Starting skill points of skillallocation; -1 (empty) leaves the character's own.</summary>
         private const string SkillAllocation = "qol.game.skillallocation";
@@ -29,7 +46,8 @@ namespace DailySeeds.Integrity
 
         public static readonly string[] Unranked =
         {
-            "qol.game.achievementswithcheats"
+            "qol.game.achievementswithcheats",
+            "qol.game.v6ilmenite"
         };
 
         /// <summary>Listed options that are switched on now (empty when QoL is not installed).</summary>

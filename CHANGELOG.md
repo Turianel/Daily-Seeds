@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0
+
+- QoL Unknown is optional again: during a seeded run its world seeding is switched off (the check QoL's author pointed to), and Daily Seeds seeds the world alone. A seed gives the same world with or without QoL.
+- Every generation stage is seeded on its own, so a drill pod (or any stray random roll) no longer shifts the rest of the layer. New worlds for every seed (determinism version 4).
+- Layer fingerprints leave out what depends on the player's path: carried items and the pod left by a drill.
+- QoL Unknown's V6 ilmenite generation changes the world, so a seeded run cannot start with it (it was Modded before); switched on during a run, it makes the run unranked. The MODS window's Adjust turns it off.
+- Leaderboard: one request loads every board of the period and difficulty; Solo / Multiplayer and the category tabs switch without asking the server again.
+- Site: time left in the current Daily and Weekly.
+
 ## 0.3.0
 
 - Prepared loadout rules (CasPrepared 1.4+, interop API v2): the server hands the period's rules (budget, prices, allowed items...) to CasPrepared for the run and checks every purchase. A purchase that breaks them moves the run to Modded, with a warning in game. The rules are shown in the MODS window and on the site; without server rules CasPrepared's defaults apply.

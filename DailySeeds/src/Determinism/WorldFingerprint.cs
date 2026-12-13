@@ -76,17 +76,28 @@ namespace DailySeeds.Determinism
             namesOnly = SeedMath.ToHex(n);
         }
 
+        /// <summary>Objects that come from the player's path, not from the world: the pod left by a drill.</summary>
+        private static readonly HashSet<string> PathObjects = new HashSet<string>(System.StringComparer.Ordinal)
+        {
+            "drillpodbroken", "highpowereddrillpodbroken"
+        };
+
+        /// <summary>World objects; not what the player carries (inventory differs by path) nor path objects.</summary>
         public static List<string> CollectEntityKeys()
         {
             var keys = new List<string>();
+            Transform player = PlayerCamera.main != null && PlayerCamera.main.body != null ? PlayerCamera.main.body.transform : null;
             foreach (Item item in Item.allItems)
             {
                 if (item == null) continue;
+                if (player != null && item.transform.IsChildOf(player)) continue;
                 keys.Add("I:" + item.id + "@" + Cell(item.transform.position));
             }
             foreach (BuildingEntity be in Object.FindObjectsOfType<BuildingEntity>())
             {
-                keys.Add("B:" + StripClone(be.gameObject.name) + "@" + Cell(be.transform.position));
+                string name = StripClone(be.gameObject.name);
+                if (PathObjects.Contains(name)) continue;
+                keys.Add("B:" + name + "@" + Cell(be.transform.position));
             }
             return keys;
         }

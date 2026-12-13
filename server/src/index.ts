@@ -3,12 +3,12 @@
 
 import { DIFFICULTIES, isDifficulty, Mode, Period, periodAt, periodById } from "./periods.ts";
 import { layerSeed, runSeed } from "./seedmath.ts";
-import { categorise, missingRequired, ModCategory, REQUIRED_MODS, Outcome, OUTCOMES, PluginInfo, score } from "./score.ts";
+import { categorise, missingRequired, ModCategory, REQUIRED_MODS, Outcome, OUTCOMES, PluginInfo, score, worldGenOptions } from "./score.ts";
 import { authenticateTicket, playerSummary } from "./steam.ts";
 import { ADMIN_PAGE } from "./admin_page.ts";
 import { LEADERBOARD_PAGE } from "./leaderboard_page.ts";
 import { checkEvidence, currentGeneration, decide, resolveBuild, versionAtLeast } from "./builds.ts";
-import { boardRows } from "./boards.ts";
+import { allBoardRows, boardRows } from "./boards.ts";
 import { awardClosedPeriods, awardPeriod, computeAwards } from "./rating.ts";
 import { checkDelivery, publicRules, resolveRules, validateRules } from "./loadout.ts";
 
@@ -67,11 +67,15 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   if (method === "GET" && path === "/v1/periods/history") return periodHistory(env);
   if (method === "GET" && (path === "/" || path === "/leaderboard"))
     return new Response(LEADERBOARD_PAGE, { headers: { "content-type": "text/html; charset=utf-8" } });
-  if (method === "GET" && path === "/v1/leaderboard") return leaderboard(env, url);
-  if (method === "GET" && path === "/v1/leaderboard/counts") return boardCounts(env, url);
+  if (method === "GET" && path === "/v1/leaderboard") return edgeCached(req, ctx, 30, () => leaderboard(env, url));
+  if (method === "GET" && path === "/v1/leaderboard/all") return edgeCached(req, ctx, 30, () => leaderboardAll(env, url));
+  if (method === "GET" && path === "/v1/leaderboard/counts") return edgeCached(req, ctx, 60, () => boardCounts(env, url));
   if (method === "GET" && path === "/v1/mods") return modRegistry(env);
   if (method === "GET" && path === "/v1/loadout") return loadoutRules(env, url);
-  if (method === "GET" && (m = /^\/v1\/runs\/([0-9a-f]{32})$/.exec(path))) return runDetails(env, m[1]);
+  if (method === "GET" && (m = /^\/v1\/runs\/([0-9a-f]{32})$/.exec(path))) {
+    const id = m[1];
+    return edgeCached(req, ctx, 300, () => runDetails(env, id));
+  }
   if (method === "POST" && path === "/v1/runs/start") return startRun(env, ctx, await body(req));
   if (method === "POST" && (m = /^\/v1\/runs\/([0-9a-f]{32})\/(layer|loadout|finish|cancel)$/.exec(path))) {
     const data = await body(req);
@@ -91,6 +95,24 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
 }
 
 // ---------------------------------------------------------------- helpers
+
+/**
+ * Public reads answered from Cloudflare's edge cache for `ttl` seconds: clicking through the boards (or a script
+ * hammering them) costs one database read per board per `ttl`, not one per click. Only 200 responses are kept;
+ * the cache key is the full URL, so different boards never mix.
+ */
+async function edgeCached(req: Request, ctx: ExecutionContext, ttl: number, make: () => Promise<Response>): Promise<Response> {
+  const cache = caches.default;
+  const key = new Request(req.url, { method: "GET" });
+  const hit = await cache.match(key);
+  if (hit) return hit;
+  const res = await make();
+  if (res.status !== 200) return res;
+  const out = new Response(res.body, res);
+  out.headers.set("cache-control", `public, max-age=${ttl}`);
+  ctx.waitUntil(cache.put(key, out.clone()));
+  return out;
+}
 
 async function body(req: Request): Promise<any> {
   const len = Number(req.headers.get("content-length") ?? "0");
@@ -158,6 +180,9 @@ async function startRun(env: Env, ctx: ExecutionContext, data: any): Promise<Res
   const startPlugins = plugins(data.plugins);
   const missing = missingRequired(startPlugins);
   if (missing.length > 0) throw new HttpError(409, "required_mod_missing", `Seeded runs need ${missing.join(", ")}. Install it to play.`);
+  const worldGen = worldGenOptions(options(data.moddedOptions));
+  if (worldGen.length > 0)
+    throw new HttpError(409, "worldgen_option", `QoL Unknown option ${worldGen.join(", ")} changes world generation. Turn it off to play seeded runs.`);
 
   // Identity.
   let steamId: string;
@@ -402,6 +427,7 @@ async function finishRun(env: Env, run: RunRow, d: any): Promise<Response> {
   if (integ.ResumedAfterPeriodEnd) add("resumed_after_period_end");
   if (integ.SeedOverriddenByMod) add("seed_overridden_by_mod");
   for (const o of options(integ.UnrankedOptions)) add("option:" + o);
+  for (const o of worldGenOptions(options(integ.ModdedOptions))) add("option:" + o);
   const startPlugins = new Set((JSON.parse(run.plugins) as PluginInfo[]).map((p) => p.guid));
   if (recordPlugins.length > 0 && (recordPlugins.length !== startPlugins.size || recordPlugins.some((p) => !startPlugins.has(p.guid)))) add("mods_differ_from_start");
   if (env.AUTH_MODE !== "trust" && !run.verified) add("unverified");
@@ -533,15 +559,7 @@ async function leaderboard(env: Env, url: URL): Promise<Response> {
   const category = url.searchParams.get("category") ?? "vanilla";
   if (!["vanilla", "prepared", "modded"].includes(category)) throw new HttpError(400, "bad_category");
   const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit")) || 50));
-
-  // Parts of the period: a game update that changed generation closes the running boards.
-  const gens = (await env.DB.prepare(
-    `SELECT DISTINCT r.generation AS g FROM runs r LEFT JOIN builds b ON b.build_key = r.build_key
-     WHERE r.period_id = ? AND r.status IN ('finished', 'abandoned') AND (b.status IS NULL OR b.status <> 'pending') ORDER BY g`
-  ).bind(period.id).all<{ g: number }>()).results.map((x) => x.g);
-  const current = await currentGeneration(env.DB);
-  const asked = Number(url.searchParams.get("generation"));
-  const generation = gens.includes(asked) ? asked : gens.length > 0 ? gens[gens.length - 1] : current;
+  const { gens, current, generation } = await periodParts(env, period, url);
 
   // Best run per player (Weekly allows many attempts; Daily has one per difficulty anyway).
   const rows = await boardRows(env.DB, { periodId: period.id, multiplayer, category, difficulty, generation }, limit);
@@ -554,19 +572,64 @@ async function leaderboard(env: Env, url: URL): Promise<Response> {
     generation,
     parts: gens.length > 1 ? gens : [],
     final: Date.now() > period.end + graceMs(env) || generation < current,
-    entries: rows.map((r, i) => ({
-      rank: i + 1,
-      id: r.id,
-      persona: r.persona ?? "Player",
-      avatar: r.avatar ?? "",
-      score: r.score,
-      maxDepth: Math.floor(r.max_depth ?? 0),
-      gameTime: Math.floor(r.game_time ?? 0),
-      realTime: r.real_time == null ? null : Math.floor(r.real_time),
-      outcome: r.outcome,
-      character: r.character,
-      finishedAt: r.finished_at,
-    })),
+    entries: rows.map((r, i) => entryJson(r, i + 1)),
+  });
+}
+
+/** Parts of a period: a game update that changed generation closes the running boards. Picks ?generation= or the last. */
+async function periodParts(env: Env, period: Period, url: URL): Promise<{ gens: number[]; current: number; generation: number }> {
+  const gens = (await env.DB.prepare(
+    `SELECT DISTINCT r.generation AS g FROM runs r LEFT JOIN builds b ON b.build_key = r.build_key
+     WHERE r.period_id = ? AND r.status IN ('finished', 'abandoned') AND (b.status IS NULL OR b.status <> 'pending') ORDER BY g`
+  ).bind(period.id).all<{ g: number }>()).results.map((x) => x.g);
+  const current = await currentGeneration(env.DB);
+  const asked = Number(url.searchParams.get("generation"));
+  const generation = gens.includes(asked) ? asked : gens.length > 0 ? gens[gens.length - 1] : current;
+  return { gens, current, generation };
+}
+
+type EntrySource = {
+  id: string; persona: string | null; avatar: string | null; score: number; max_depth: number | null; game_time: number | null;
+  real_time: number | null; outcome: string | null; character: number | null; finished_at: number;
+};
+const entryJson = (r: EntrySource, rank: number) => ({
+  rank,
+  id: r.id,
+  persona: r.persona ?? "Player",
+  avatar: r.avatar ?? "",
+  score: r.score,
+  maxDepth: Math.floor(r.max_depth ?? 0),
+  gameTime: Math.floor(r.game_time ?? 0),
+  realTime: r.real_time == null ? null : Math.floor(r.real_time),
+  outcome: r.outcome,
+  character: r.character,
+  finishedAt: r.finished_at,
+});
+
+/**
+ * Every board of one period and difficulty (solo / multiplayer x category) in one response, keyed "0/vanilla",
+ * "1/modded"... The game and the site load this once and switch tabs locally: clicking tabs sends no requests.
+ */
+async function leaderboardAll(env: Env, url: URL): Promise<Response> {
+  const period = periodById(url.searchParams.get("period") ?? "");
+  if (!period) throw new HttpError(400, "bad_period");
+  const difficulty = url.searchParams.get("difficulty") ?? "normal";
+  if (!isDifficulty(difficulty)) throw new HttpError(400, "bad_difficulty");
+  const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit")) || 50));
+  const { gens, current, generation } = await periodParts(env, period, url);
+  const boards: Record<string, ReturnType<typeof entryJson>[]> = {};
+  for (const mp of [0, 1]) for (const c of ["vanilla", "prepared", "modded"]) boards[`${mp}/${c}`] = [];
+  for (const r of await allBoardRows(env.DB, period.id, difficulty, generation, limit)) {
+    const list = boards[`${r.multiplayer}/${r.category}`];
+    if (list) list.push(entryJson(r, list.length + 1));
+  }
+  return json({
+    periodId: period.id,
+    difficulty,
+    generation,
+    parts: gens.length > 1 ? gens : [],
+    final: Date.now() > period.end + graceMs(env) || generation < current,
+    boards,
   });
 }
 
