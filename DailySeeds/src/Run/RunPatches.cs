@@ -33,11 +33,12 @@ namespace DailySeeds.Run
         [HarmonyPatch(typeof(PreRunScript), nameof(PreRunScript.LoadRun))]
         [HarmonyPrefix]
         [HarmonyPriority(Priority.First)]
-        private static void LoadRunPrefix(PreRunScript __instance)
+        private static void LoadRunPrefix(PreRunScript __instance, string fileName)
         {
             RunContext.DropPending("a save is loaded");
             if (__instance.startedLoading) return;
-            RunContext.PendingResume = RunStorage.PeekSidecarForCurrentSave();
+            RunContext.PendingResumeFile = fileName;
+            RunContext.PendingResume = RunStorage.PeekSidecar(fileName);
             if (RunContext.PendingResume != null)
             {
                 DebugLog.Info($"Save belongs to seeded run {RunContext.PendingResume.PeriodId}/{RunContext.PendingResume.Difficulty}; it resumes on load.");
@@ -70,8 +71,10 @@ namespace DailySeeds.Run
         {
             RunRecord pending = RunContext.Pending;
             RunRecord resume = RunContext.PendingResume;
+            string resumeFile = RunContext.PendingResumeFile;
             RunContext.Pending = null;
             RunContext.PendingResume = null;
+            RunContext.PendingResumeFile = null;
             RunContext.Clear();
 
             // Another mod announced its own seed for this world (QoL Unknown's random seeded run).
@@ -90,7 +93,7 @@ namespace DailySeeds.Run
             if (SaveSystem.loadedRun)
             {
                 if (resume == null) return;
-                RunStorage.ConsumeSidecar();
+                RunStorage.ConsumeSidecar(resumeFile);
                 resume.SaveLoads++;
                 ResumeIntegrity.OnResume(resume);
                 if (foreignSeed) MarkForeignSeed(resume, foreignMessage, cancelOnServer: false);
@@ -197,10 +200,16 @@ namespace DailySeeds.Run
         /// </summary>
         private static int _saveDepth;
 
+        /// <summary>Save slots before the outermost SaveGame: the slot it writes is the new one.</summary>
+        private static HashSet<string> _slotsBefore;
+
         [HarmonyPatch(typeof(SaveSystem), nameof(SaveSystem.SaveGame))]
         [HarmonyPrefix]
         [HarmonyPriority(Priority.First)]
-        private static void SaveGamePrefix() => _saveDepth++;
+        private static void SaveGamePrefix()
+        {
+            if (_saveDepth++ == 0) _slotsBefore = RunContext.Active && RunContext.ExitSaveRequested ? RunStorage.SnapshotSlots() : null;
+        }
 
         [HarmonyPatch(typeof(SaveSystem), nameof(SaveSystem.SaveGame))]
         [HarmonyFinalizer]
@@ -217,7 +226,8 @@ namespace DailySeeds.Run
             RunContext.Suspending = true;
             ResumeIntegrity.OnSuspend(RunContext.Current);
             RunClock.Flush(); // the run's own time goes into the save
-            RunStorage.WriteSidecar(RunContext.Current);
+            RunStorage.WriteSidecar(RunContext.Current, _slotsBefore);
+            _slotsBefore = null;
         }
 
         [HarmonyPatch(typeof(PlayerCamera), nameof(PlayerCamera.EndSequence))]

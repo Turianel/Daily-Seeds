@@ -32,6 +32,25 @@ namespace DailySeeds.UI
         /// <summary>Placement tuned in game (layer 7, label clear of the front layer); used while the config is empty.</summary>
         private const string DefaultPlacement = "7;-304.9;319.1;241.5;240.9";
 
+        /// <summary>
+        /// While the game's holiday event decorates the menu (its own dates, local clock) a tree stands over the default
+        /// spot: the button moves right. Back to the default by itself once the event ends.
+        /// </summary>
+        private const string HolidayPlacement = "7;440;180;241.5;240.9";
+
+        private static string SeasonalDefault()
+        {
+            try
+            {
+                // No seeded run is active in the menu, so this is the game's own answer.
+                return SeasonalManager.GetSeasonalEvent() == SeasonalManager.SeasonalEventType.Holidays ? HolidayPlacement : DefaultPlacement;
+            }
+            catch (Exception)
+            {
+                return DefaultPlacement;
+            }
+        }
+
         public static SeedMenuButton Instance { get; private set; }
         public static SeedMenuButton Info { get; private set; } // not created at the moment
         public static bool Editing => (Instance != null && Instance._editing) || (Info != null && Info._editing);
@@ -61,7 +80,7 @@ namespace DailySeeds.UI
 
         public static void Create(PreRunScript menu)
         {
-            Instance = Make(menu, "DailySeedsMenuButton", "menu_button", "DAILY\nSEEDS", DefaultPlacement, Plugin.MenuButtonPlacement,
+            Instance = Make(menu, "DailySeedsMenuButton", "menu_button", "DAILY\nSEEDS", SeasonalDefault(), Plugin.MenuButtonPlacement,
                 SeedMenuScreen.Open, MainLabel);
         }
 

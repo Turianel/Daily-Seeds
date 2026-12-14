@@ -60,7 +60,7 @@ namespace DailySeeds.Determinism
             DateTime d = period.StartUtc;
             if ((d.Month == 10 && d.Day >= 10) || (d.Month == 11 && d.Day <= 1))
                 __result = SeasonalManager.SeasonalEventType.Halloween;
-            else if (d.Month == 12 && d.Day >= 15)
+            else if ((d.Month == 12 && d.Day >= 10) || (d.Month == 1 && d.Day <= 4)) // game 1.1.0 dates
                 __result = SeasonalManager.SeasonalEventType.Holidays;
             else
                 __result = SeasonalManager.SeasonalEventType.None;

@@ -12,6 +12,9 @@ namespace DailySeeds.Core
         /// <summary>Seeded run bound to the save being loaded; activated when the world scene starts.</summary>
         public static RunRecord PendingResume;
 
+        /// <summary>Save slot file of <see cref="PendingResume"/> (game 1.1.0+: every save is its own file).</summary>
+        public static string PendingResumeFile;
+
         public static RunRecord Current { get; private set; }
 
         public static bool Active => Current != null;

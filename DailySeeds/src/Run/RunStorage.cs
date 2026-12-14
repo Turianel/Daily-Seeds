@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.IO;
 using DailySeeds.Core;
 using DailySeeds.Integrity;
@@ -178,9 +179,11 @@ namespace DailySeeds.Run
         }
 
         // ---- Save sidecar: binds a game save to the seeded run it belongs to ----
-        // Vanilla keeps one save.sv in persistentDataPath. Casualties Together keeps multiplayer saves in
-        // persistentDataPath/mp_save (one save.sv per player in sub-folders) while a session runs, so the
-        // multiplayer save set has its own sidecar and is hashed as a whole.
+        // Since game 1.1.0 every save is its own slot: SaveGame writes a new persistentDataPath/<guid>.sv, the
+        // menu lists them all, and loading one deletes it. A seeded save gets a sidecar named after its file
+        // (BepInEx/DailySeeds/saves/<guid>.json) with the save's hash, so a swapped file is not resumed as seeded.
+        // Casualties Together keeps multiplayer saves in persistentDataPath/mp_save (one save.sv per player in
+        // sub-folders) while a session runs; that set has its own single sidecar and is hashed as a whole.
 
         private sealed class Sidecar
         {
@@ -190,14 +193,29 @@ namespace DailySeeds.Run
 
         private static bool MultiplayerSaves => MultiplayerProbe.SessionRunning();
 
-        private static string SidecarPath(bool mp) =>
-            Path.Combine(Application.persistentDataPath, mp ? "dailyseeds_run_mp.json" : "dailyseeds_run.json");
+        private static string SavesDir => Path.Combine(RootDir, "saves");
 
-        /// <summary>Hash of the save that the next Continue would load (vanilla or multiplayer set), null if none.</summary>
-        private static string HashCurrentSave(bool mp)
+        private static string SlotSidecarPath(string saveFile) =>
+            Path.Combine(SavesDir, Path.GetFileNameWithoutExtension(saveFile) + ".json");
+
+        private static string MpSidecarPath => Path.Combine(Application.persistentDataPath, "dailyseeds_run_mp.json");
+
+        /// <summary>Game save slots (persistentDataPath/*.sv), newest first, in the order the menu lists them.</summary>
+        public static string[] SaveSlots()
         {
-            if (!mp) return IntegrityScanner.HashFileUncached(Path.Combine(Application.persistentDataPath, "save.sv"));
+            try
+            {
+                return Directory.GetFiles(Application.persistentDataPath, "*.sv").OrderByDescending(File.GetLastWriteTime).ToArray();
+            }
+            catch (Exception)
+            {
+                return new string[0];
+            }
+        }
 
+        /// <summary>Hash of the multiplayer save set (Casualties Together), null if none.</summary>
+        private static string HashMultiplayerSaves()
+        {
             string dir = Path.Combine(Application.persistentDataPath, "mp_save");
             if (!Directory.Exists(dir)) return null;
             var files = new List<string>(Directory.GetFiles(dir, "save.sv", SearchOption.AllDirectories));
@@ -209,34 +227,60 @@ namespace DailySeeds.Run
             return SeedMath.ToHex(SeedMath.Fnv1a64(sb.ToString())) + "-" + files.Count;
         }
 
-        public static void WriteSidecar(RunRecord record)
+        /// <summary>
+        /// Binds the save just written to <paramref name="record"/>. <paramref name="before"/>: the slots that existed
+        /// before SaveGame; the new slot is the one that was not there (else the newest).
+        /// </summary>
+        public static void WriteSidecar(RunRecord record, HashSet<string> before)
         {
-            bool mp = MultiplayerSaves;
-            string hash = HashCurrentSave(mp);
+            if (MultiplayerSaves)
+            {
+                string mpHash = HashMultiplayerSaves();
+                if (mpHash == null)
+                {
+                    DebugLog.Warn("Multiplayer save not found after SaveGame; seeded run cannot be resumed.");
+                    return;
+                }
+                File.WriteAllText(MpSidecarPath, Serialize(new Sidecar { SaveSha256 = mpHash, Record = record }));
+                DebugLog.Verbose($"Multiplayer save bound to seeded run {record.PeriodId}/{record.Difficulty} ({mpHash.Substring(0, 12)})");
+                return;
+            }
+            string[] slots = SaveSlots();
+            string file = slots.FirstOrDefault(f => before == null || !before.Contains(f)) ?? slots.FirstOrDefault();
+            string hash = IntegrityScanner.HashFileUncached(file);
             if (hash == null)
             {
                 DebugLog.Warn("Save file not found after SaveGame; seeded run cannot be resumed.");
                 return;
             }
-            File.WriteAllText(SidecarPath(mp), Serialize(new Sidecar { SaveSha256 = hash, Record = record }));
-            DebugLog.Verbose($"Save bound to seeded run {record.PeriodId}/{record.Difficulty} ({(mp ? "multiplayer" : "vanilla")} save {hash.Substring(0, 12)})");
+            Directory.CreateDirectory(SavesDir);
+            File.WriteAllText(SlotSidecarPath(file), Serialize(new Sidecar { SaveSha256 = hash, Record = record }));
+            DebugLog.Verbose($"Save {Path.GetFileName(file)} bound to seeded run {record.PeriodId}/{record.Difficulty} ({hash.Substring(0, 12)})");
         }
 
-        /// <summary>
-        /// The seeded run bound to the save that Continue would load, or null for a vanilla save.
-        /// Does not consume the sidecar: a cancelled lobby must not turn the save into a vanilla one.
-        /// </summary>
-        public static RunRecord PeekSidecarForCurrentSave()
+        /// <summary>Character stored in a save slot (what the game's own save list loads with), or null.</summary>
+        public static int? SaveCharacter(string saveFile)
         {
-            bool mp = MultiplayerSaves;
-            string path = SidecarPath(mp);
-            if (!File.Exists(path)) return null;
+            if (string.IsNullOrEmpty(saveFile) || !File.Exists(saveFile)) return null;
+            try
+            {
+                return (int?)Newtonsoft.Json.Linq.JObject.Parse(SaveSystem.Unzip(File.ReadAllBytes(saveFile)))["character"];
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        public static HashSet<string> SnapshotSlots() => new HashSet<string>(SaveSlots(), StringComparer.OrdinalIgnoreCase);
+
+        private static RunRecord ReadSidecar(string path, string expectedHash)
+        {
+            if (!File.Exists(path) || expectedHash == null) return null;
             try
             {
                 Sidecar sidecar = JsonConvert.DeserializeObject<Sidecar>(File.ReadAllText(path), Json);
-                string hash = HashCurrentSave(mp);
-                if (sidecar?.Record != null && hash != null && hash == sidecar.SaveSha256) return sidecar.Record;
-                return null;
+                return sidecar?.Record != null && sidecar.SaveSha256 == expectedHash ? sidecar.Record : null;
             }
             catch (Exception ex)
             {
@@ -245,10 +289,69 @@ namespace DailySeeds.Run
             }
         }
 
-        /// <summary>Removes the sidecar once its run is resumed (the save itself is consumed or reused by the game).</summary>
-        public static void ConsumeSidecar()
+        /// <summary>
+        /// The seeded run bound to save slot <paramref name="saveFile"/> (or, in a multiplayer session, to the
+        /// multiplayer save set), null for a vanilla save. Does not consume the sidecar.
+        /// </summary>
+        public static RunRecord PeekSidecar(string saveFile)
         {
-            TryDelete(SidecarPath(MultiplayerSaves));
+            if (MultiplayerSaves) return ReadSidecar(MpSidecarPath, HashMultiplayerSaves());
+            if (string.IsNullOrEmpty(saveFile)) return null;
+            string path = SlotSidecarPath(saveFile);
+            return File.Exists(path) ? ReadSidecar(path, IntegrityScanner.HashFileUncached(saveFile)) : null;
+        }
+
+        /// <summary>The newest save slot bound to a seeded run (the multiplayer set in a session), or null.</summary>
+        public static (string file, RunRecord record) LatestSeededSave()
+        {
+            if (MultiplayerSaves)
+            {
+                RunRecord mp = PeekSidecar(null);
+                return mp == null ? (null, null) : ("", mp);
+            }
+            foreach (string file in SaveSlots())
+            {
+                RunRecord r = PeekSidecar(file);
+                if (r != null) return (file, r);
+            }
+            return (null, null);
+        }
+
+        /// <summary>Removes the sidecar of a resumed save (the game deletes the save file itself on load).</summary>
+        public static void ConsumeSidecar(string saveFile)
+        {
+            if (MultiplayerSaves) TryDelete(MpSidecarPath);
+            else if (!string.IsNullOrEmpty(saveFile)) TryDelete(SlotSidecarPath(saveFile));
+        }
+
+        /// <summary>
+        /// Menu start: moves the pre-1.1.0 single sidecar (bound to save.sv, which the game now lists as one slot)
+        /// to the per-slot folder, and drops sidecars whose save no longer exists.
+        /// </summary>
+        public static void TidySidecars()
+        {
+            try
+            {
+                string legacy = Path.Combine(Application.persistentDataPath, "dailyseeds_run.json");
+                string legacySave = Path.Combine(Application.persistentDataPath, "save.sv");
+                if (File.Exists(legacy))
+                {
+                    if (File.Exists(legacySave))
+                    {
+                        Directory.CreateDirectory(SavesDir);
+                        File.Copy(legacy, SlotSidecarPath(legacySave), overwrite: true);
+                    }
+                    TryDelete(legacy);
+                }
+                if (!Directory.Exists(SavesDir)) return;
+                var slots = new HashSet<string>(SaveSlots().Select(Path.GetFileNameWithoutExtension), StringComparer.OrdinalIgnoreCase);
+                foreach (string sidecar in Directory.GetFiles(SavesDir, "*.json"))
+                    if (!slots.Contains(Path.GetFileNameWithoutExtension(sidecar))) TryDelete(sidecar);
+            }
+            catch (Exception ex)
+            {
+                DebugLog.Warn("Could not tidy save sidecars: " + ex.Message);
+            }
         }
 
         private static void TryDelete(string path)

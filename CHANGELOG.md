@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1
+
+- Game 1.1.0 support: every save is its own slot now. A seeded run is bound to the save slot it was saved to; the game's save list marks those slots with a short code, e.g. "Ranked · WL · P · SP · VNL" (Daily/Weekly, difficulty, solo/multiplayer, category), and the seeded-run screen's Continue loads the newest one. A seeded save from before the update still resumes.
+- Seasonal events follow the game's new dates (holidays from December 10 to January 4).
+- During the holiday event the menu sign moves right, out from behind the tree (a placement you set yourself still wins).
+
 ## 0.4.0
 
 - QoL Unknown is optional again: during a seeded run its world seeding is switched off (the check QoL's author pointed to), and Daily Seeds seeds the world alone. A seed gives the same world with or without QoL.

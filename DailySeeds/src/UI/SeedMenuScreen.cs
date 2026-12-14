@@ -362,14 +362,15 @@ namespace DailySeeds.UI
         private void BuildModeStep()
         {
             float top = 0f;
-            RunRecord suspended = RunStorage.PeekSidecarForCurrentSave();
+            var (suspendedFile, suspended) = RunStorage.LatestSeededSave();
+            _suspendedFile = suspendedFile;
             if (suspended != null)
             {
                 Button resume = Card(_content, "Continue", ContinueSuspended, out RectTransform rb);
                 RectTransform rrt = Band((RectTransform)resume.transform, 0f, 130f, 0f, 0f);
                 rrt.offsetMin = new Vector2(0f, rrt.offsetMin.y);
                 Line(rb, $"Continue seeded run: <color=#ffc300>{suspended.Mode} {suspended.PeriodId} · {Difficulty.DisplayName(suspended.Difficulty)}</color>", 32f, Color.white);
-                Line(rb, $"Saved {suspended.Suspends} time(s), deepest {suspended.MaxDepthMeters:0} m. The vanilla Continue button resumes it too.", 24f, UiKit.Dim);
+                Line(rb, $"Saved {suspended.Suspends} time(s), deepest {suspended.MaxDepthMeters:0} m. It is also in the game's save list (Continue expedition).", 24f, UiKit.Dim);
                 top = 150f;
             }
 
@@ -624,11 +625,16 @@ namespace DailySeeds.UI
             RefreshChrome();
         }
 
+        /// <summary>Save slot of the seeded run offered on the Mode step ("" = the multiplayer save set).</summary>
+        private string _suspendedFile;
+
         private void ContinueSuspended()
         {
             PreRunScript menu = PreRunScript.instance;
-            if (menu == null || menu.startedLoading) return;
-            menu.LoadRun();
+            if (menu == null || menu.startedLoading || _suspendedFile == null) return;
+            // The character comes from the save itself, as in the game's own save list.
+            int character = RunStorage.SaveCharacter(_suspendedFile) ?? PreRunScript.characterSelected;
+            menu.LoadRun(_suspendedFile, character);
             if (!menu.startedLoading) Close(instant: true);
         }
 
@@ -735,7 +741,6 @@ namespace DailySeeds.UI
             if (!string.IsNullOrEmpty(blocker)) sb.AppendLine("<color=#ff6060>" + blocker + "</color>");
             if (_step == Step.Character && MultiplayerProbe.SessionRunning())
                 sb.AppendLine("Multiplayer session: results go to the multiplayer leaderboards. Only the host can start.");
-            if (_step == Step.Character && SaveSystem.HasSave()) sb.AppendLine("Starting a new run replaces your current save.");
             string desc = sb.ToString().TrimEnd();
             if (desc.Length == 0)
             {
