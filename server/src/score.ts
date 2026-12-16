@@ -89,3 +89,12 @@ export function categorise(plugins: PluginInfo[], _multiplayer: boolean, registr
   if (bannedMods.length > 0) modded = true;
   return { category: modded ? "modded" : prepared ? "prepared" : "vanilla", subcategory: null, unknownMods, bannedMods };
 }
+
+/**
+ * Whether a layer's tiles count as a different world: at least two other runs on the same layer seed, none of them
+ * with these tiles, and those others agreeing with each other. When the others disagree among themselves the layer
+ * is not reproducible for anyone yet, so nobody is flagged for it.
+ */
+export function worldMismatch(same: number, diff: number, variants: number): boolean {
+  return same === 0 && diff >= 2 && variants === 1;
+}

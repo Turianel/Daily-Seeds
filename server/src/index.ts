@@ -3,7 +3,7 @@
 
 import { DIFFICULTIES, isDifficulty, Mode, Period, periodAt, periodById } from "./periods.ts";
 import { layerSeed, runSeed } from "./seedmath.ts";
-import { categorise, missingRequired, ModCategory, REQUIRED_MODS, Outcome, OUTCOMES, PluginInfo, score, worldGenOptions } from "./score.ts";
+import { categorise, missingRequired, ModCategory, REQUIRED_MODS, Outcome, OUTCOMES, PluginInfo, score, worldGenOptions, worldMismatch } from "./score.ts";
 import { authenticateTicket, playerSummary } from "./steam.ts";
 import { ADMIN_PAGE } from "./admin_page.ts";
 import { LEADERBOARD_PAGE } from "./leaderboard_page.ts";
@@ -495,15 +495,19 @@ async function evaluate(env: Env, run: RunRow, r: EvalInput, add: (reason: strin
   if (maxDepth > maxTraveled + 400) add("implausible_depth");
 
   // Same layer seed must produce the same tiles (checked for vanilla runs only: other mods may change generation).
+  // Solo and multiplayer are compared apart: Casualties: Together places the host itself, and layer 0 carves the
+  // start pod around the player, so a multiplayer start differs from a solo one.
   if (cat.category !== "modded") {
     for (const l of layers) {
       if (!l.blocks) continue;
       const row = await env.DB.prepare(
-        `SELECT SUM(CASE WHEN l.blocks = ? THEN 1 ELSE 0 END) AS same, SUM(CASE WHEN l.blocks <> ? THEN 1 ELSE 0 END) AS diff
+        `SELECT SUM(CASE WHEN l.blocks = ? THEN 1 ELSE 0 END) AS same, SUM(CASE WHEN l.blocks <> ? THEN 1 ELSE 0 END) AS diff,
+                COUNT(DISTINCT CASE WHEN l.blocks <> ? THEN l.blocks END) AS variants
          FROM layers l JOIN runs r ON r.id = l.run_id
-         WHERE l.layer_seed = ? AND l.run_id <> ? AND r.category IN ('vanilla', 'prepared') AND r.generation = ?`
-      ).bind(l.blocks, l.blocks, l.layer_seed, run.id, run.generation).first<{ same: number | null; diff: number | null }>();
-      if ((row?.diff ?? 0) >= 2 && (row?.same ?? 0) === 0) {
+         WHERE l.layer_seed = ? AND l.run_id <> ? AND r.category IN ('vanilla', 'prepared') AND r.generation = ? AND r.multiplayer = ?`
+      ).bind(l.blocks, l.blocks, l.blocks, l.layer_seed, run.id, run.generation, r.multiplayer ? 1 : 0)
+        .first<{ same: number | null; diff: number | null; variants: number | null }>();
+      if (worldMismatch(row?.same ?? 0, row?.diff ?? 0, row?.variants ?? 0)) {
         add("world_mismatch");
         break;
       }

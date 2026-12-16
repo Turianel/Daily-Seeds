@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fnv1a64, layerSeed, splitMix64, toHex } from "../src/seedmath.ts";
 import { periodAt, periodById } from "../src/periods.ts";
-import { categorise, missingRequired, score, worldGenOptions } from "../src/score.ts";
+import { categorise, missingRequired, score, worldGenOptions, worldMismatch } from "../src/score.ts";
 import { ratingPoints } from "../src/rating.ts";
 import { checkDelivery, validateRules } from "../src/loadout.ts";
 
@@ -88,4 +88,11 @@ test("loadout purchase check", () => {
 test("a broken loadout means Modded", () => {
   const reg = new Map<string, any>([["com.casprepared.loadout", "prepared"]]);
   assert.equal(categorise([{ guid: "com.casprepared.loadout" }], false, reg, [], ["over budget (160 of 150)"]).category, "modded");
+});
+
+test("world mismatch needs the other runs to agree", () => {
+  assert.equal(worldMismatch(0, 2, 1), true); // two others agree, this one differs
+  assert.equal(worldMismatch(1, 2, 1), false); // someone has the same tiles
+  assert.equal(worldMismatch(0, 1, 1), false); // one other run is not enough
+  assert.equal(worldMismatch(0, 2, 2), false); // the others disagree too: the layer is not reproducible yet
 });
