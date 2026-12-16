@@ -15,7 +15,7 @@ namespace DailySeeds
     {
         public const string Guid = "dailyseeds.cu";
         public const string Name = "Daily Seeds";
-        public const string Version = "0.4.1";
+        public const string Version = "0.4.2";
 
         /// <summary>
         /// Version of the mod's seeding logic (determinism patches, layer seed formula). Bump it only when a
@@ -41,6 +41,7 @@ namespace DailySeeds
         internal static ConfigEntry<bool> AllowIncompatibleMods;
         internal static ConfigEntry<bool> DumpEntities;
         internal static ConfigEntry<bool> ShowHud;
+        internal static ConfigEntry<bool> RespectOtherModWindows;
         internal static ConfigEntry<float> LoadoutGraceSeconds;
         internal static ConfigEntry<bool> VerboseLog;
         internal static ConfigEntry<bool> ConsoleOutput;
@@ -74,6 +75,8 @@ namespace DailySeeds
             ConsoleOutput = Config.Bind("Debug", "ConsoleOutput", true,
                 "Mirror the mod's messages to the in-game console.");
             ShowHud = Config.Bind("UI", "ShowHud", true, "Show the seeded-run label during gameplay.");
+            RespectOtherModWindows = Config.Bind("UI", "RespectOtherModWindows", true,
+                "Ignore clicks on the seeded-run screen and the menu sign where another mod draws a window over them. Turn off if the Daily Seeds menu stops reacting.");
             MenuButtonPlacement = Config.Bind("UI", "MenuButtonRect", "",
                 "Seeded-runs button on the main menu panorama: 'layer;x;y;width;height' in parallax-layer units. Empty = default position.");
 

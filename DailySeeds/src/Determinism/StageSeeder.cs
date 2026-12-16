@@ -27,11 +27,21 @@ namespace DailySeeds.Determinism
 
         private static readonly Dictionary<string, int> Calls = new Dictionary<string, int>(StringComparer.Ordinal);
         private static ulong _layerSeed;
+        private static IGenerationObserver _observer;
+
+        /// <summary>
+        /// Stages the observer hears about when they are called, whatever wraps them: other mods (QoL Unknown) run
+        /// FinishWorldGeneration inside their own coroutines, so its name never shows up in the coroutine stack.
+        /// DistributeMiniBarrels is the first thing FinishWorldGeneration does, before it waits frames for the screen
+        /// to darken (the world already lives then: creatures, physics).
+        /// </summary>
+        private const string CallObserved = "DistributeMiniBarrels";
 
         /// <summary>A new layer starts generating (GenerateWorld).</summary>
-        public static void Reset(ulong layerSeed)
+        public static void Reset(ulong layerSeed, IGenerationObserver observer)
         {
             _layerSeed = layerSeed;
+            _observer = observer;
             Calls.Clear();
         }
 
@@ -61,6 +71,18 @@ namespace DailySeeds.Determinism
         {
             if (!SeededCoroutine.InGeneration || !RunContext.Active) return;
             string stage = __originalMethod.Name;
+            // Before the reseed below, so whatever the observer does with Random is overwritten.
+            if (stage == CallObserved && _observer != null)
+            {
+                try
+                {
+                    _observer.OnStageStarting(stage);
+                }
+                catch (Exception ex)
+                {
+                    Plugin.Log.LogError("Generation observer failed: " + ex);
+                }
+            }
             Calls.TryGetValue(stage, out int n);
             Calls[stage] = n + 1;
             Random.InitState(SeedMath.ToUnitySeed(SeedMath.Mix(SeedMath.Mix(_layerSeed, stage), n)));

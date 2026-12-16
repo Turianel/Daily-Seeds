@@ -9,12 +9,14 @@ namespace DailySeeds.Run
     /// Records one layer's generation: a tile hash after every stage, and the layer fingerprint taken right
     /// after WorldPlaceEntities, in the same frame as entity placement: before loot rolled in Start(), the mini
     /// barrels of FinishWorldGeneration and the simulation (liquids, physics, AI). Other mods may wrap
-    /// FinishWorldGeneration under another name (QoL Unknown does), so that stage is only the fallback.
+    /// WorldPlaceEntities and FinishWorldGeneration under other names (QoL Unknown does), so the call of
+    /// DistributeMiniBarrels (StageSeeder) catches the same moment; the end of generation is only the last resort.
     /// </summary>
     internal sealed class LayerObserver : IGenerationObserver
     {
         private const string EntitiesStage = "WorldPlaceEntities";
         private const string FinishStage = "FinishWorldGeneration";
+        private const string MiniBarrelsCall = "DistributeMiniBarrels";
 
         private readonly WorldGeneration _world;
         private readonly LayerEntry _entry;
@@ -34,7 +36,7 @@ namespace DailySeeds.Run
 
         public void OnStageStarting(string stage)
         {
-            if (!_captured && stage == FinishStage) Capture();
+            if (!_captured && (stage == FinishStage || stage == MiniBarrelsCall)) Capture();
         }
 
         public void OnStageCompleted(string stage)

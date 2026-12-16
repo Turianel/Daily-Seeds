@@ -28,14 +28,15 @@ namespace DailySeeds.Determinism
                 w.biomeDepth, w.totalTraveled, w.endlessLoops, w.isMercRun ? 1 : 0);
             RunContext.LayerSeed = layerSeed;
             StartMethodSeeder.ResetOrdinals();
-            StageSeeder.Reset(layerSeed);
+            var observer = new LayerObserver(w, layerSeed);
+            StageSeeder.Reset(layerSeed, observer);
 
             DebugLog.Info($"Generating layer {w.biomeDepth} (traveled {w.totalTraveled}, loops {w.endlessLoops}) with seed {SeedMath.ToHex(layerSeed)}");
             RunRecord r = RunContext.Current;
             if (Integrity.QolGate.Missing && !r.Integrity.SeedOverriddenByMod)
                 Run.RunPatches.MarkForeignSeed(r, $"QoL Unknown's world seeding could not be turned off on layer {w.biomeDepth}",
                     cancelOnServer: r.Layers.Count == 0 && r.SaveLoads == 0);
-            __result = new SeededCoroutine(__result, SeedMath.ToUnitySeed(layerSeed), new LayerObserver(w, layerSeed));
+            __result = new SeededCoroutine(__result, SeedMath.ToUnitySeed(layerSeed), observer);
         }
 
         /// <summary>Per-scene randomness before generation (sky, rain, first earthquake): from the run seed.</summary>

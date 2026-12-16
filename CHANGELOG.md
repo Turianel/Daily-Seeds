@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.2
+
+- Layer fingerprints with QoL Unknown are taken at the same moment as without it (before the layer comes to life), so creatures and physics no longer change them. Worlds do not change.
+- The Daily Seeds menu no longer stays dead after another mod's window closes (e.g. Casualties: Together's multiplayer menu): only what is on screen now blocks clicks. A mod drawing over the whole screen no longer blocks it either. `UI.RespectOtherModWindows = false` turns that check off; `dr gui` lists what blocks the menu and which mod draws it.
+- Server: solo and multiplayer fingerprints are compared apart (Casualties: Together places the host itself, and the first layer carves the start pod around the player); a layer that the other players disagree on is not held against a run.
+
 ## 0.4.1
 
 - Game 1.1.0 support: every save is its own slot now. A seeded run is bound to the save slot it was saved to; the game's save list marks those slots with a short code, e.g. "Ranked · WL · P · SP · VNL" (Daily/Weekly, difficulty, solo/multiplayer, category), and the seeded-run screen's Continue loads the newest one. A seeded save from before the update still resumes.

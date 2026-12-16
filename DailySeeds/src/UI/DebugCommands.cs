@@ -33,6 +33,7 @@ namespace DailySeeds.UI
             ("patches", "patches [owner|all]: Harmony patches on world generation (default: QoL Unknown's), with their kind."),
             ("override", "override <text> | off: seed override for offline test runs (same text = same worlds); no value shows it."),
             ("menu", "menu open | layers | edit | reset: seeded-run screen and the panorama button placement."),
+            ("gui", "Other mods' IMGUI elements that block the Daily Seeds menu now, with the mod that drew them."),
             ("verbose", "verbose on|off: detailed trace in the console and log."),
             ("console", "console on|off: mirror the mod's messages to this console.")
         };
@@ -115,6 +116,9 @@ namespace DailySeeds.UI
                 case "cancel":
                     if (RunContext.Pending == null) DebugLog.Reply("Nothing armed.");
                     else RunStarter.Cancel();
+                    break;
+                case "gui":
+                    ForeignGui.DumpNextFrame();
                     break;
                 case "verbose":
                     Toggle(Plugin.VerboseLog, value, "Verbose log");

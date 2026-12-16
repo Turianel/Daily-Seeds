@@ -17,16 +17,26 @@ namespace DailySeeds.UI
     internal static class ForeignGui
     {
         private static readonly List<Rect> Drawn = new List<Rect>(), Previous = new List<Rect>();
-        private static int _frame = -1;
+        private static int _frame = -1, _previousFrame = -1;
 
-        private static bool Tracking => PreRunScript.instance != null;
+        private static bool Tracking => PreRunScript.instance != null && Plugin.RespectOtherModWindows.Value;
+
+        /// <summary>
+        /// Draws covering this share of the screen or more are not windows: a fader, a tint, a backdrop another mod keeps
+        /// drawing (even almost transparent). Counting them made the whole Daily Seeds menu dead.
+        /// </summary>
+        private const float FullScreenShare = 0.9f;
+
+        private static bool _dumpArmed;
+        private static int _dumpFrame = -1;
+        private static readonly List<string> DumpLines = new List<string>();
 
         /// <summary>Screen point (pixels, y up, as Input.mousePosition) is under an IMGUI element drawn last frame.</summary>
         public static bool Covers(Vector2 screen)
         {
             if (!Tracking) return false;
             var gui = new Vector2(screen.x, Screen.height - screen.y);
-            List<Rect> rects = _frame == Time.frameCount ? Previous : Drawn; // before this frame's OnGUI: last frame's rects
+            List<Rect> rects = LastFrame();
             foreach (Rect r in rects)
                 if (r.Contains(gui))
                     return true;
@@ -42,24 +52,92 @@ namespace DailySeeds.UI
             {
                 if (!Tracking) return false;
                 float half = Screen.width * Screen.height * 0.5f;
-                List<Rect> rects = _frame == Time.frameCount ? Previous : Drawn;
+                List<Rect> rects = LastFrame();
                 return rects.Any(r => r.width * r.height >= half);
             }
         }
+
+        /// <summary>
+        /// What was drawn in the frame before this one. Rects are only replaced when something draws: once a mod closes
+        /// its window and nothing draws any more, the old rects are stale and must not block anything.
+        /// </summary>
+        private static List<Rect> LastFrame()
+        {
+            int last = Time.frameCount - 1;
+            if (_frame == Time.frameCount) return _previousFrame == last ? Previous : Empty; // this frame's OnGUI already ran
+            return _frame == last ? Drawn : Empty;
+        }
+
+        private static readonly List<Rect> Empty = new List<Rect>();
 
         private static void Record(Rect rect)
         {
             if (!Tracking || Event.current == null || Event.current.type != EventType.Repaint) return;
             if (_frame != Time.frameCount)
             {
+                FlushDump();
                 Previous.Clear();
                 Previous.AddRange(Drawn);
                 Drawn.Clear();
+                _previousFrame = _frame;
                 _frame = Time.frameCount;
             }
             if (rect.width < 4f || rect.height < 4f) return;
             Rect screen = GUIUtility.GUIToScreenRect(rect);
+            bool fullScreen = screen.width * screen.height >= Screen.width * Screen.height * FullScreenShare;
+            if (_dumpFrame == Time.frameCount)
+                DumpLines.Add($"  {(fullScreen ? "ignored (full screen)" : "blocks")} x={screen.x:0} y={screen.y:0} {screen.width:0}x{screen.height:0} from {Caller()}");
+            if (fullScreen) return;
             if (Drawn.Count < 256) Drawn.Add(screen);
+        }
+
+        /// <summary>dr gui: list what the next repaint draws and who draws it.</summary>
+        public static void DumpNextFrame()
+        {
+            if (!Plugin.RespectOtherModWindows.Value)
+            {
+                Core.DebugLog.Reply("UI.RespectOtherModWindows is off: other mods' windows block nothing.");
+                return;
+            }
+            if (PreRunScript.instance == null)
+            {
+                Core.DebugLog.Reply("Only on the main menu.");
+                return;
+            }
+            _dumpArmed = true;
+            Core.DebugLog.Reply("Listing IMGUI elements of the next frame...");
+        }
+
+        private static void FlushDump()
+        {
+            if (_dumpFrame >= 0 && _dumpFrame != Time.frameCount)
+            {
+                Core.DebugLog.Reply($"IMGUI elements with a background: {DumpLines.Count}");
+                foreach (string line in DumpLines) Core.DebugLog.Reply(line);
+                DumpLines.Clear();
+                _dumpFrame = -1;
+            }
+            if (_dumpArmed)
+            {
+                _dumpArmed = false;
+                _dumpFrame = Time.frameCount;
+            }
+        }
+
+        /// <summary>The first method on the stack outside Unity, the runtime, Harmony and this class (diagnostics only).</summary>
+        private static string Caller()
+        {
+            foreach (var frame in new System.Diagnostics.StackTrace(2, false).GetFrames() ?? new System.Diagnostics.StackFrame[0])
+            {
+                MethodBase m = frame.GetMethod();
+                System.Type t = m?.DeclaringType;
+                if (t == null || t == typeof(ForeignGui)) continue;
+                string asm = t.Assembly.GetName().Name;
+                if (asm.StartsWith("UnityEngine") || asm == "mscorlib" || asm == "System" || asm.StartsWith("0Harmony") || asm.StartsWith("HarmonyX")
+                    || asm.StartsWith("MonoMod")) continue;
+                return $"{asm}: {t.FullName}.{m.Name}";
+            }
+            return "unknown";
         }
 
         /// <summary>
