@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to publish again (v1.2.3)
+        description: Release tag to publish again (v1.2.3; 1.2.3 or v.1.2.3 are read the same)
         required: true
       targets:
         description: Where to upload (a second Nexus upload of the same tag adds a duplicate version)
@@ -35,18 +35,26 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       TARGETS: ${{ inputs.targets || 'all' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Resolve package
         id: pkg
         shell: python
         run: |
-          import json, os
-          tag = os.environ["TAG"]
+          import json, os, re
           cfg = json.load(open("release/packages.json", encoding="utf-8"))
-          if not tag.startswith(cfg["tag_prefix"]):
-              raise SystemExit(f"::error::Tag {tag} does not start with {cfg['tag_prefix']}")
-          version = tag[len(cfg["tag_prefix"]):]
+          prefix = cfg["tag_prefix"]
+          # Typed by hand on a manual run: "1.2.3", "v1.2.3" and "v.1.2.3" all mean the release v1.2.3.
+          typed = os.environ["TAG"].strip()
+          version = typed[len(prefix):] if typed.startswith(prefix) else typed
+          version = version.lstrip(".")
+          if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+              raise SystemExit(f"::error::'{typed}' is not a release tag like {prefix}1.2.3")
+          tag = prefix + version
+          if tag != typed:
+              print(f"::notice::Tag '{typed}' read as {tag}")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as f:
+              f.write(f"TAG={tag}\n")
           ts, nx = cfg["thunderstore"], cfg["nexus"]
           # tcli project file, generated from packages.json
           with open("thunderstore.toml", "w", encoding="utf-8") as f:
@@ -118,7 +126,7 @@ jobs:
         if: steps.pkg.outputs.thunderstore != 'true' && (env.TARGETS == 'all' || env.TARGETS == 'thunderstore')
         run: echo "::notice::Thunderstore upload skipped (thunderstore.auto_publish is false). Run this workflow by hand with targets = thunderstore to upload ${{ env.TAG }}."
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v5
         if: steps.pkg.outputs.thunderstore == 'true'
         with:
           dotnet-version: 8.0.x
