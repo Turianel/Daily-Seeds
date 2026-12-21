@@ -33,6 +33,7 @@ namespace DailySeeds.UI
             ("patches", "patches [owner|all]: Harmony patches on world generation (default: QoL Unknown's), with their kind."),
             ("override", "override <text> | off: seed override for offline test runs (same text = same worlds); no value shows it."),
             ("menu", "menu open | layers | edit | reset: seeded-run screen and the panorama button placement."),
+            ("vitals", "Damage, sleep, meals and drinks counted in this seeded run, and per layer."),
             ("gui", "Other mods' IMGUI elements that block the Daily Seeds menu now, with the mod that drew them."),
             ("verbose", "verbose on|off: detailed trace in the console and log."),
             ("console", "console on|off: mirror the mod's messages to this console.")
@@ -117,6 +118,9 @@ namespace DailySeeds.UI
                     if (RunContext.Pending == null) DebugLog.Reply("Nothing armed.");
                     else RunStarter.Cancel();
                     break;
+                case "vitals":
+                    Vitals();
+                    break;
                 case "gui":
                     ForeignGui.DumpNextFrame();
                     break;
@@ -130,6 +134,26 @@ namespace DailySeeds.UI
                     DebugLog.Reply($"Unknown subcommand '{sub}'. Try 'dr help'.");
                     break;
             }
+        }
+
+        private static void Vitals()
+        {
+            if (!RunContext.Active)
+            {
+                DebugLog.Reply("No active seeded run.");
+                return;
+            }
+            RunRecord r = RunContext.Current;
+            DebugLog.Reply("Run: " + Describe(r.Vitals));
+            foreach (LayerEntry l in r.Layers)
+                DebugLog.Reply($"  reached layer {l.BiomeDepth}{(l.ArrivedByPod ? " (drill pod)" : "")} at {l.GameTime / 60f:0.0} min: " + Describe(l.Vitals));
+        }
+
+        private static string Describe(VitalsTotals v)
+        {
+            if (v == null) return "-";
+            return $"hits {v.Hits} (damage {v.Damage:0}), bones {v.BonesBroken}, limbs lost {v.LimbsLost}, " +
+                   $"sleeps {v.Sleeps} ({v.SleepGameSeconds / 3600f:0.0} h), meals {v.Meals} ({v.FoodEaten:0}), drinks {v.Drinks} ({v.WaterDrunk:0})";
         }
 
         private static void Qol()

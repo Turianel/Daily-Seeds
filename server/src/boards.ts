@@ -10,6 +10,8 @@ export interface BoardKey {
 
 export interface BoardRow {
   id: string;
+  review: string | null;
+  video_url: string | null;
   steam_id: string;
   score: number;
   max_depth: number | null;
@@ -26,7 +28,7 @@ export interface BoardRow {
 export async function boardRows(db: D1Database, b: BoardKey, limit: number): Promise<BoardRow[]> {
   const rows = await db.prepare(
     `SELECT * FROM (
-       SELECT r.id, r.steam_id, r.score, r.max_depth, r.game_time, r.real_time, r.outcome, r.character, r.finished_at, p.persona, p.avatar,
+       SELECT r.id, r.steam_id, r.score, r.max_depth, r.game_time, r.real_time, r.outcome, r.character, r.finished_at, r.review, r.video_url, p.persona, p.avatar,
               ROW_NUMBER() OVER (PARTITION BY r.steam_id ORDER BY r.score DESC, r.finished_at ASC) AS best
        FROM runs r JOIN players p ON p.steam_id = r.steam_id
        LEFT JOIN builds b ON b.build_key = r.build_key
@@ -62,7 +64,7 @@ export async function allBoardRows(db: D1Database, periodId: string, difficulty:
     `SELECT * FROM (
        SELECT *, ROW_NUMBER() OVER (PARTITION BY multiplayer, category ORDER BY score DESC, finished_at ASC) AS place FROM (
          SELECT r.id, r.steam_id, r.multiplayer, r.category, r.score, r.max_depth, r.game_time, r.real_time, r.outcome, r.character,
-                r.finished_at, p.persona, p.avatar,
+                r.finished_at, r.review, r.video_url, p.persona, p.avatar,
                 ROW_NUMBER() OVER (PARTITION BY r.multiplayer, r.category, r.steam_id ORDER BY r.score DESC, r.finished_at ASC) AS best
          FROM runs r JOIN players p ON p.steam_id = r.steam_id
          LEFT JOIN builds b ON b.build_key = r.build_key

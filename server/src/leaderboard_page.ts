@@ -41,6 +41,7 @@ export const LEADERBOARD_PAGE = `<!doctype html>
   .tag { font-size: 12px; border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; margin-left: 6px; color: var(--dim); }
   .tag.modded { color: #ffa040; border-color: #6a4520; }
   .tag.prepared { color: #80c0ff; border-color: #2a4a6a; }
+  .tag.review { color: #ffb040; border-color: #6a4520; } .tag.verified { color: #7c7; border-color: #3a6a3a; } a.tag { text-decoration: none; }
   .foot { margin-top: 10px; font-size: 13px; }
   .views { display: flex; gap: 8px; margin: 0 0 18px; }
   .views button { padding: 8px 20px; font-size: 16px; }
@@ -59,6 +60,11 @@ export const LEADERBOARD_PAGE = `<!doctype html>
   .timer { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; }
   .timer .k { margin-right: 8px; }
   .timer b { color: var(--text); font-variant-numeric: tabular-nums; font-weight: 600; }
+  .timer.soon { border-color: #7a2a2a; animation: soon-border 1.6s ease-in-out infinite; }
+  .timer.soon b { animation: soon-text 1.6s ease-in-out infinite; }
+  @keyframes soon-text { 0%, 100% { color: #ff6060; } 50% { color: var(--text); } }
+  @keyframes soon-border { 0%, 100% { border-color: #a03030; } 50% { border-color: var(--line); } }
+  @media (prefers-reduced-motion: reduce) { .timer.soon, .timer.soon b { animation: none; } .timer.soon b { color: #ff6060; } }
 </style></head><body><div class="wrap">
 <h1>DAILY SEEDS</h1>
 <div class="sub">Casualties: Unknown. Everyone plays the same world.</div>
@@ -129,12 +135,28 @@ async function loadTimers() {
   } catch { periodEnds = null; }
   tick();
 }
+// Red pulse when little is left: 4 hours of a Daily, a day of a Weekly.
+const ENDING_SOON = { Daily: 4 * 3600000, Weekly: 86400000 };
+let timerKey = '';
 function tick() {
-  if (!periodEnds) { $('timers').innerHTML = ''; return; }
+  if (!periodEnds) { $('timers').innerHTML = ''; timerKey = ''; return; }
   const now = Date.now() + clockSkew;
   if (periodEnds.some(([, p]) => now >= p.end)) { periodEnds = null; setTimeout(() => { loadTimers(); init(); }, 3000); return; }
-  $('timers').innerHTML = periodEnds.map(([label, p]) => '<div class="timer"><span class="k">' + label + '</span>' + esc(periodLabel(p.id)) +
-    ' ends in <b>' + fmtLeft(p.end - now) + '</b></div>').join('');
+  // Built once per pair of periods, then only the numbers change: rebuilding every second would restart the pulse.
+  const key = periodEnds.map(([, p]) => p.id).join('|');
+  if (key !== timerKey) {
+    timerKey = key;
+    $('timers').innerHTML = periodEnds.map(([label, p]) => '<div class="timer" data-mode="' + label + '"><span class="k">' + label + '</span>' + esc(periodLabel(p.id)) +
+      ' ends in <b></b></div>').join('');
+  }
+  for (const [label, p] of periodEnds) {
+    const box = document.querySelector('.timer[data-mode="' + label + '"]');
+    if (!box) continue;
+    const left = p.end - now;
+    box.querySelector('b').textContent = fmtLeft(left);
+    box.classList.toggle('soon', left < ENDING_SOON[label]);
+    box.title = left < ENDING_SOON[label] ? 'Ends soon: a run started now may not finish in time.' : '';
+  }
 }
 setInterval(tick, 1000);
 
@@ -193,7 +215,7 @@ async function load() {
   buttons($('parts'), parts.map((g, i) => ({ g, label: 'Part ' + (i + 1) })), (it) => it.g === d.generation, (it) => { state.generation = String(it.g); load(); });
   $('note').textContent = (parts.length ? 'The game was updated during this period and world generation changed, so the period has several parts. ' : '') + (d.final ? 'Final results.' : 'In progress.');
   $('rows').innerHTML = d.entries.length ? d.entries.map((e) =>
-    '<tr class="entry" data-id="' + esc(e.id) + '"><td class="rank">' + e.rank + '</td><td><div class="player">' + (e.avatar ? '<img src="' + esc(e.avatar) + '" alt="">' : '<img alt="">') + esc(e.persona) + '</div></td>' +
+    '<tr class="entry" data-id="' + esc(e.id) + '"><td class="rank">' + e.rank + '</td><td><div class="player">' + (e.avatar ? '<img src="' + esc(e.avatar) + '" alt="">' : '<img alt="">') + esc(e.persona) + reviewTag(e) + '</div></td>' +
     '<td class="score">' + e.score + '</td><td class="num">' + e.maxDepth + ' m</td><td class="num">' + fmtTime(e.gameTime) + '</td><td class="num dim">' + (e.realTime == null ? '-' : fmtTime(e.realTime)) + '</td>' +
     '<td class="' + (e.outcome && e.outcome.startsWith('Ending') ? 'ending' : '') + '">' + esc(RESULTS[e.outcome] || e.outcome) + '</td><td>' + esc(CHARS[e.character] ?? '') + '</td></tr>').join('')
     : '<tr><td class="empty" colspan="8">No ranked runs yet.</td></tr>';
@@ -215,6 +237,16 @@ async function loadBoards() {
     if (!data.error) boardCache[key] = { at: Date.now(), data };
     return data;
   } catch { $('note').textContent = 'Could not load the leaderboard.'; return null; }
+}
+
+// "Need verifying": flagged for a check (automatically or by an admin); "Verified": an admin checked a video of the run.
+const REVIEW_TIP = 'This run looks unusual next to the other players on the same world and waits for a check. It keeps its place meanwhile.';
+function reviewTag(e) {
+  if (e.review === 'needs') return '<span class="tag review" title="' + esc(REVIEW_TIP) + '">Need verifying</span>';
+  if (e.review === 'verified') return e.video
+    ? '<a class="tag verified" href="' + esc(e.video) + '" target="_blank" rel="noopener" title="Checked from a video of the run" onclick="event.stopPropagation()">Verified</a>'
+    : '<span class="tag verified" title="Checked by an admin">Verified</span>';
+  return '';
 }
 
 // Run details: opened under the clicked row, fetched once per run.
@@ -247,6 +279,8 @@ function detailsHtml(d) {
   return '<div class="dgrid"><div><div class="k">Mods</div><ul>' + (mods || '<li class="dim">none</li>') + '</ul>' +
     (opts.length ? '<div class="foot"><span class="k">QoL gameplay options</span><br>' + esc(opts.join(', ')) + '</div>' : '') + '</div>' +
     '<div><div class="k">Layers</div><ul>' + (layers || '<li class="dim">none</li>') + '</ul></div></div>' +
+    (d.review === 'needs' ? '<div class="foot">' + reviewTag(d) + ' <span class="dim">' + esc(REVIEW_TIP) + '</span></div>' : '') +
+    (d.review === 'verified' ? '<div class="foot">' + reviewTag(d) + '</div>' : '') +
     '<div class="foot dim">Daily Seeds ' + esc(d.modVersion || '?') + ', game ' + esc(d.gameVersion || '?') + '</div>';
 }
 // ---- views

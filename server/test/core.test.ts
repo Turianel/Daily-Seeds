@@ -96,3 +96,57 @@ test("world mismatch needs the other runs to agree", () => {
   assert.equal(worldMismatch(0, 1, 1), false); // one other run is not enough
   assert.equal(worldMismatch(0, 2, 2), false); // the others disagree too: the layer is not reproducible yet
 });
+
+import { buildCohorts, layerSpans, nextReview, parseVitals, reviewReasons } from "../src/review.ts";
+import type { ReviewRun } from "../src/review.ts";
+
+const vit = (hits: number, meals: number, drinks: number) => parseVitals({ Hits: hits, Meals: meals, Drinks: drinks })!;
+const reviewRun = (id: string, layerSeconds: number[], opts: Partial<ReviewRun> = {}): ReviewRun => {
+  let t = 0;
+  const layers = layerSeconds.map((s, i) => { const l = { idx: i, biomeDepth: i, layerSeed: "seed" + i, gameTime: t, arrivedByPod: false as boolean | null, vitals: null }; t += s; return l; });
+  return { id, outcome: "Death", gameTime: t, deepestBiome: layerSeconds.length - 1, vitals: vit(5, 3, 3), layers, ...opts };
+};
+
+test("review: layer times come from the checkpoints, drill-pod exits are marked", () => {
+  const r = reviewRun("a", [100, 200]);
+  r.layers[1].arrivedByPod = true;
+  const spans = layerSpans(r);
+  assert.deepEqual(spans.map((s) => [s.seconds, s.leftByPod, s.completed]), [[100, true, true], [200, false, false]]);
+  assert.equal(layerSpans({ ...r, outcome: "Abandoned" }).length, 1); // no end for the last layer
+});
+
+test("review: a layer far faster than everyone else on it is flagged", () => {
+  const others = ["b", "c", "d", "e", "f"].map((id) => reviewRun(id, [600, 600]));
+  const fast = reviewRun("a", [100, 600]);
+  const cohorts = buildCohorts([...others, fast]);
+  assert.deepEqual(reviewReasons(fast, cohorts), ["fast_layer:0"]);
+  assert.deepEqual(reviewReasons(others[0], cohorts), []);
+  // too few others: no comparison
+  assert.deepEqual(reviewReasons(fast, buildCohorts([...others.slice(0, 4), fast])), []);
+  // left in a drill pod: a short stay is normal
+  const pod = reviewRun("a", [100, 600]);
+  pod.layers[1].arrivedByPod = true;
+  assert.deepEqual(reviewReasons(pod, buildCohorts([...others, pod])), []);
+  // an older client that does not say whether it drilled: not compared
+  const unknown = reviewRun("a", [100, 600]);
+  unknown.layers[1].arrivedByPod = null;
+  assert.deepEqual(reviewReasons(unknown, buildCohorts([...others, unknown])), []);
+  // dying fast on a layer is no advantage
+  const dead = reviewRun("a", [600, 60]);
+  assert.deepEqual(reviewReasons(dead, buildCohorts([...others, dead])), []);
+});
+
+test("review: ending under an hour, no damage, no food or water", () => {
+  const none = buildCohorts([]);
+  assert.deepEqual(reviewReasons(reviewRun("a", [500, 500], { outcome: "EndingEscape" }), none), ["fast_game"]);
+  assert.deepEqual(reviewReasons(reviewRun("a", [1000, 1000, 1000, 1000, 1000], { vitals: vit(0, 2, 2) }), none), ["no_damage"]);
+  assert.deepEqual(reviewReasons(reviewRun("a", [4000, 4000], { vitals: vit(3, 0, 0) }), none), ["no_food", "no_water"]);
+  assert.deepEqual(reviewReasons(reviewRun("a", [4000, 4000], { vitals: null }), none), []); // old clients: nothing to judge
+});
+
+test("review: an admin's decision is never overwritten", () => {
+  assert.equal(nextReview(null, ["fast_game"]), "needs");
+  assert.equal(nextReview("needs", []), null);
+  assert.equal(nextReview("approved", ["fast_game"]), "approved");
+  assert.equal(nextReview("video", []), "video");
+});

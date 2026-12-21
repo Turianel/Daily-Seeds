@@ -40,6 +40,8 @@ namespace DailySeeds.UI
         private readonly Button[] _chips = new Button[3];
         private readonly TextMeshProUGUI[] _chipTexts = new TextMeshProUGUI[3];
         private readonly List<(TextMeshProUGUI text, Func<string> value)> _live = new List<(TextMeshProUGUI, Func<string>)>();
+        /// <summary>Texts that pulse red while their condition holds (a period about to end); checked every frame.</summary>
+        private readonly List<(TextMeshProUGUI text, Color normal, Func<bool> urgent)> _urgent = new List<(TextMeshProUGUI, Color, Func<bool>)>();
 
         private Step _step;
         private RunMode? _mode;
@@ -325,6 +327,7 @@ namespace DailySeeds.UI
             _step = step;
             foreach (Transform child in _content) Destroy(child.gameObject);
             _live.Clear();
+            _urgent.Clear();
             _selectable.Clear();
             _charGraphics.Clear();
             _selection = null;
@@ -391,7 +394,8 @@ namespace DailySeeds.UI
             Line(body, title, 72f, UiKit.Gold);
             Line(body, period.Id, 32f, UiKit.Dim);
             Line(body, rule, 30f, Color.white);
-            Live(Line(body, "", 30f, Color.white), () => "Ends in " + FormatLeft(SeedSchedule.Current(mode).TimeLeft(DateTime.UtcNow)));
+            TextMeshProUGUI ends = Live(Line(body, "", 30f, Color.white), () => "Ends in " + FormatLeft(SeedSchedule.Current(mode).TimeLeft(DateTime.UtcNow)));
+            _urgent.Add((ends, Color.white, () => SeedSchedule.Current(mode).TimeLeft(DateTime.UtcNow) < EndingSoon(mode)));
             if (mode == RunMode.Daily)
             {
                 int used = 0;
@@ -661,6 +665,10 @@ namespace DailySeeds.UI
                 RefreshChrome();
             }
 
+            float pulse = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 4f);
+            foreach (var (text, normal, urgent) in _urgent)
+                if (text != null) text.color = urgent() ? Color.Lerp(normal, UiKit.Red, 0.35f + 0.65f * pulse) : normal;
+
             foreach (var (index, graphic) in _charGraphics)
             {
                 if (graphic == null) continue;
@@ -814,6 +822,9 @@ namespace DailySeeds.UI
                 default: return "In progress";
             }
         }
+
+        /// <summary>Time left under which the period's timer pulses red: 4 hours of a Daily, a day of a Weekly.</summary>
+        private static TimeSpan EndingSoon(RunMode mode) => mode == RunMode.Daily ? TimeSpan.FromHours(4) : TimeSpan.FromDays(1);
 
         private static string FormatLeft(TimeSpan t)
         {

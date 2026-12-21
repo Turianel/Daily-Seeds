@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0
+
+- The time left of the current Daily and Weekly pulses red in its last hours (4 hours of a Daily, a day of a Weekly), in the seeded-run screen and on the site.
+- Run review: each layer checkpoint now carries what happened to the character so far (hits and damage taken, broken bones, lost limbs, sleeps, meals, drinks) and whether the layer was reached in a drill pod. `dr vitals` shows the counts.
+- Leaderboards (game and site): a run that looks unusual next to the other players on the same world is marked "Need verifying" and keeps its place until an admin checks it; a run checked from a video is marked "Verified".
+- Server: automatic checks for review (finishing the game in under 50 minutes of game time, a layer walked through far faster than everyone else on it, no damage over several layers, never eating or drinking in a long run); they only mark a run, nothing is unranked or hidden. Admin: a Review tab with each layer next to the other players, and Approve / Ask for video / Verified / notes.
+
 ## 0.4.2
 
 - Layer fingerprints with QoL Unknown are taken at the same moment as without it (before the layer comes to life), so creatures and physics no longer change them. Worlds do not change.

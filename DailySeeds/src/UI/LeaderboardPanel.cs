@@ -285,7 +285,7 @@ namespace DailySeeds.UI
                 if (e == null) continue;
                 rank.text = "#" + e.Value<int>("rank");
                 _rowRanks[i] = rank.text;
-                name.text = e.Value<string>("persona") ?? "Player";
+                name.text = "<noparse>" + (e.Value<string>("persona") ?? "Player") + "</noparse>" + ReviewTag(e);
                 int seconds = e.Value<int?>("gameTime") ?? 0;
                 stats.text = $"<color=#ffc300>{e.Value<int>("score")}</color>  {e.Value<int>("maxDepth")} m  {TimeSpan.FromSeconds(seconds):hh\\:mm\\:ss}  {OutcomeShort(e.Value<string>("outcome"))}";
                 SetAvatar(avatar, e.Value<string>("avatar"));
@@ -331,7 +331,9 @@ namespace DailySeeds.UI
         private static string DetailsText(JObject d, string rank)
         {
             var sb = new StringBuilder();
-            sb.Append($"<color=#ffc300>{rank}</color> <noparse>{d.Value<string>("persona")}</noparse>   <color=#9a9a9a><size=80%>click to close</size></color>\n");
+            sb.Append($"<color=#ffc300>{rank}</color> <noparse>{d.Value<string>("persona")}</noparse>{ReviewTag(d)}   <color=#9a9a9a><size=80%>click to close</size></color>\n");
+            if (d.Value<string>("review") == "needs")
+                sb.Append("<color=#ffb040><size=80%>This run looks unusual next to the other players on the same world and waits for a check. It keeps its place meanwhile.</size></color>\n");
             sb.Append($"<color=#ffc300>{d.Value<int>("score")}</color>  {d.Value<int>("maxDepth")} m  " +
                       $"{TimeSpan.FromSeconds(d.Value<int>("gameTime")):hh\\:mm\\:ss}  {OutcomeShort(d.Value<string>("outcome"))}\n");
             int? real = d.Value<int?>("realTime");
@@ -369,6 +371,17 @@ namespace DailySeeds.UI
                 }
             }
             return sb.ToString().TrimEnd();
+        }
+
+        /// <summary>"Need verifying" (flagged for a check) or "Verified" (an admin checked a video), after the player name.</summary>
+        private static string ReviewTag(JToken e)
+        {
+            switch (e.Value<string>("review"))
+            {
+                case "needs": return " <color=#ffb040><size=75%>Need verifying</size></color>";
+                case "verified": return " <color=#7c7><size=75%>Verified</size></color>";
+                default: return "";
+            }
         }
 
         private static string ModTag(string category)

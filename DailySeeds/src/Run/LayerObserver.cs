@@ -30,7 +30,8 @@ namespace DailySeeds.Run
                 BiomeDepth = world.biomeDepth,
                 TotalTraveled = world.totalTraveled,
                 EndlessLoops = world.endlessLoops,
-                LayerSeed = SeedMath.ToHex(layerSeed)
+                LayerSeed = SeedMath.ToHex(layerSeed),
+                ArrivedByPod = world.doPod
             };
         }
 
@@ -59,6 +60,7 @@ namespace DailySeeds.Run
             RunRecord r = RunContext.Current;
             _entry.GameTime = RunClock.GameSeconds;
             _entry.RealTime = RunClock.RealSeconds;
+            _entry.Vitals = r.Vitals.Copy();
             r.Layers.Add(_entry);
 
             DebugLog.Info($"[Fingerprint] {r.PeriodId}/{r.Difficulty} layer={_entry.BiomeDepth} seed={_entry.LayerSeed} " +
@@ -80,6 +82,8 @@ namespace DailySeeds.Run
                     fluid = _entry.FluidHash,
                     gameTime = _entry.GameTime,
                     realTime = _entry.RealTime,
+                    vitals = _entry.Vitals,
+                    arrivedByPod = _entry.ArrivedByPod,
                     maxDepth = r.MaxDescentDepthMeters
                 });
             }

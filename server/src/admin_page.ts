@@ -29,11 +29,14 @@ export const ADMIN_PAGE = `<!doctype html>
   .form { display: grid; grid-template-columns: max-content 1fr; gap: 6px 10px; align-items: center; max-width: 900px; }
   .tag { font-size: 12px; border: 1px solid #444; border-radius: 4px; padding: 0 5px; color: #aaa; }
   .tag.live { color: #7c7; border-color: #3a6a3a; }
+  .rv-needs { color: #ffb040; } .rv-video { color: #ff8060; } .rv-approved { color: #7c7; } .rv-verified { color: #80c0ff; }
+  table.layers td, table.layers th { padding: 2px 8px; font-size: 13px; } td.fast { color: #f66; font-weight: bold; } td.zero { color: #ffb040; }
+  .actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
   table.keys { max-width: 1100px; margin-top: 6px; } table.keys code { color: #ffc300; white-space: nowrap; }
 </style></head><body>
 <h1>Daily Seeds admin</h1>
 <p>Token <input id="token" type="password" size="40"> <button onclick="save()">Use</button> <span id="status" class="dim"></span></p>
-<nav id="tabs"><button data-tab="runs">Runs</button><button data-tab="mods">Mods</button><button data-tab="settings">Settings</button></nav>
+<nav id="tabs"><button data-tab="review">Review <span id="reviewcount" class="dim"></span></button><button data-tab="runs">Runs</button><button data-tab="mods">Mods</button><button data-tab="settings">Settings</button></nav>
 
 <section class="tab" id="tab-mods" hidden>
 <h2>Mod registry</h2>
@@ -98,6 +101,17 @@ export const ADMIN_PAGE = `<!doctype html>
 <p class="dim">A new game build is decided by comparing its first layer with the current build (same seed, same tiles = minor patch). If there is nothing to compare yet it stays pending (its runs are hidden from boards); decide it here. "New generation" closes the running boards and starts new ones with fresh Daily attempts.</p>
 <div class="wrap"><table id="builds"></table></div>
 <p>Minimum mod version for ranked runs <input id="minmod" placeholder="e.g. 0.1.0" size="10"> <button onclick="saveMinMod()">Save</button> <span class="dim">empty = any</span> <span id="minmodmsg"></span></p>
+</section>
+
+<section class="tab" id="tab-review" hidden>
+<h2>Need verifying</h2>
+<div class="tools"><button onclick="reviews()">Reload</button>
+ <label><input type="checkbox" id="reviewall" onchange="reviews()"> also decided (approved, verified)</label>
+ <input id="reviewq" placeholder="search player, period, reason" size="30" oninput="renderReview()">
+ <span id="reviewshown" class="dim"></span></div>
+<p class="dim">Flagged automatically when a run looks implausible next to the other players on the same layers. Nothing is unranked or hidden until you decide.
+ Approve keeps the run as it is; Ask for video shows "Need verifying" until a video is checked; Verified marks the run on the leaderboards; Clear lets the automatic check decide again.</p>
+<div class="scroll"><table id="review"></table></div>
 </section>
 
 <section class="tab" id="tab-runs">
@@ -220,6 +234,7 @@ async function load() {
   await builds();
   await periods();
   await runs();
+  await reviews();
   msg('ok');
 }
 async function periods() {
@@ -384,7 +399,88 @@ function loadoutHtml(d) {
       return '<div class="dim">' + esc(x.kind || '?') + (x.local === false ? ' (other player)' : '') + ', layer ' + ((x.layer ?? 0) + 1) + ': ' + esc(x.cost) + ' of ' + esc(x.budget) + ' - ' +
         esc((x.items || []).map((i) => i.count + 'x ' + i.id).join(', ')) + '</div>'; }).join('') + '</div>';
 }
-async function hide(id, hidden) { await call('POST', '/runs/' + id + '/hide', { hidden }); runs(); }
+async function hide(id, hidden) { await call('POST', '/runs/' + id + '/hide', { hidden }); runs(); reviews(); }
+
+// ---- review
+const REVIEW_REASONS = {
+  fast_game: 'Game finished in under 50 minutes of game time',
+  no_damage: 'No damage taken over several layers',
+  no_food: 'Never ate in a long run',
+  no_water: 'Never drank in a long run',
+};
+const reviewText = (r) => r.startsWith('fast_layer:') ? 'Layer ' + r.slice(11) + ' far faster than the other players on it' : (REVIEW_REASONS[r] || r);
+const STATUS_TEXT = { needs: 'need verifying', video: 'video asked', approved: 'approved', verified: 'verified' };
+const mins = (s) => s == null ? '-' : (s < 600 ? (s / 60).toFixed(1) : Math.round(s / 60)) + ' min';
+data.review = [];
+sortBy.review = ['finished_at', -1];
+async function reviews() {
+  data.review = (await call('GET', '/review' + ($('reviewall').checked ? '?all=1' : ''))).map((r) => ({ ...r, player: r.persona || r.steam_id, board: r.period_id + ' ' + r.difficulty }));
+  const open = data.review.filter((r) => r.review === 'needs' || r.review === 'video').length;
+  $('reviewcount').textContent = open ? '(' + open + ')' : '';
+  renderReview();
+}
+function renderReview() {
+  const q = $('reviewq').value.trim().toLowerCase();
+  const rows = sorted('review', data.review.filter((r) => matches(q, r.player, r.steam_id, r.period_id, r.difficulty, r.review, r.review_reasons.map(reviewText).join(' '))));
+  $('reviewshown').textContent = rows.length + ' run(s)';
+  $('review').innerHTML = head('review', [['player', 'Player'], ['board', 'Board'], ['place', 'Place'], ['score', 'Score'], ['game_time', 'Game time'], ['review', 'Status'], [null, 'Why'], ['finished_at', 'Finished']], 'renderReview') + '<tbody>' +
+    (rows.length ? rows.map((r) => '<tr class="run" data-id="' + esc(r.id) + '" onclick="toggleReview(this)"><td>' + esc(r.player) + (r.banned ? ' <span class="err">(banned)</span>' : '') + (r.hidden ? ' <span class="dim">(hidden)</span>' : '') +
+      '</td><td>' + esc(r.board) + (r.multiplayer ? ' · MP' : '') + ' <span class="cat-' + esc(r.category) + '">' + esc(r.category) + '</span></td><td>' + (r.ranked ? '#' + esc(r.place) : '<span class="dim">unranked</span>') +
+      '</td><td>' + esc(r.score) + '</td><td>' + esc(mins(r.game_time)) + '</td><td class="rv-' + esc(r.review) + '">' + esc(STATUS_TEXT[r.review] || r.review) + '</td><td>' + esc(r.review_reasons.map(reviewText).join('; ')) +
+      '</td><td class="dim" style="white-space:nowrap">' + esc(when(r.finished_at)) + '</td></tr>').join('') : '<tr><td class="dim" colspan="8">nothing to review</td></tr>') + '</tbody>';
+}
+async function toggleReview(tr) {
+  const next = tr.nextElementSibling;
+  if (next && next.classList.contains('detail')) { next.remove(); tr.classList.remove('open'); return; }
+  tr.classList.add('open');
+  const row = document.createElement('tr');
+  row.className = 'detail';
+  row.innerHTML = '<td colspan="8" class="dim">Loading...</td>';
+  tr.after(row);
+  let d;
+  try { d = await call('GET', '/runs/' + tr.dataset.id + '/report'); } catch (e) { row.firstElementChild.textContent = 'Could not load the run.'; return; }
+  row.firstElementChild.className = '';
+  row.firstElementChild.innerHTML = reportHtml(d);
+}
+function reportHtml(d) {
+  const v = (x, k) => x && x.vitals ? x.vitals[k] : null;
+  const num = (n, cls) => n == null ? '<td class="dim">-</td>' : '<td' + (cls ? ' class="' + cls + '"' : '') + '>' + esc(Math.round(n)) + '</td>';
+  const layers = d.layers.map((l) => {
+    const fast = l.seconds != null && l.completed && l.leftByPod === false && l.othersMedian != null && l.others >= 5 && l.seconds < l.othersMedian * 0.25;
+    return '<tr><td>' + esc(l.biome) + (l.leftByPod ? ' <span class="dim">(left by drill)</span>' : l.leftByPod === null ? ' <span class="dim">(drill unknown)</span>' : '') + '</td><td' + (fast ? ' class="fast"' : '') + '>' + esc(mins(l.seconds)) + '</td><td class="dim">' +
+      (l.othersMedian == null ? '-' : esc(mins(l.othersMedian)) + ' (' + l.others + ')') + '</td>' +
+      num(v(l, 'hits'), v(l, 'hits') === 0 ? 'zero' : '') + num(v(l, 'damage')) + num(v(l, 'bonesBroken')) + num(v(l, 'sleeps')) + num(v(l, 'meals')) + num(v(l, 'drinks')) + '</tr>';
+  }).join('');
+  const t = d.vitals;
+  const reasons = d.review ? d.review_reasons : d.currentReasons;
+  const act = (label, status) => '<button onclick="setReview(' + js(d.id) + ',' + js(status) + ')">' + label + '</button>';
+  return '<div class="cols"><div><b>' + esc(d.persona || d.steam_id) + '</b> <span class="dim">' + esc(d.mode + ' ' + d.period_id + ' ' + d.difficulty) + (d.multiplayer ? ' · MP' : '') + ', ' + esc(d.category) + ', mod ' + esc(d.mod_version || '?') + '</span>' +
+    '<div class="dim">Outcome ' + esc(d.outcome || '-') + ', score ' + esc(d.score) + ', game time ' + esc(mins(d.game_time)) + ', played ' + esc(mins(d.real_time)) + '</div>' +
+    (t ? '<div class="dim">Whole run: ' + t.hits + ' hits (' + Math.round(t.damage) + ' damage), ' + t.bonesBroken + ' bones broken, ' + t.limbsLost + ' limbs lost, ' + t.sleeps + ' sleeps (' + (t.sleepGameSeconds / 3600).toFixed(1) + ' h), ' + t.meals + ' meals, ' + t.drinks + ' drinks</div>'
+       : '<div class="dim">No damage / sleep / needs data (mod before 0.5.0).</div>') +
+    '<b>Why</b><ul class="reasons">' + (reasons.length ? reasons.map((x) => '<li>' + esc(reviewText(x)) + '</li>').join('') : '<li class="dim">nothing found now</li>') + '</ul>' +
+    (d.unranked_reasons.length ? '<div class="err">Unranked: ' + esc(d.unranked_reasons.map(reasonText).join('; ')) + '</div>' : '') +
+    '<div class="actions">Status <b class="rv-' + esc(d.review) + '">' + esc(STATUS_TEXT[d.review] || 'none') + '</b>' +
+    act('Approve', 'approved') + act('Ask for video', 'video') +
+    '<input id="video-' + esc(d.id) + '" placeholder="video link (https://...)" size="34" value="' + esc(d.video_url || '') + '">' +
+    act('Verified', 'verified') + act('Clear', null) +
+    '<button onclick="hide(' + js(d.id) + ',' + (!d.hidden) + ')">' + (d.hidden ? 'unhide' : 'hide') + ' run</button>' +
+    '<button onclick="ban(this,' + js(d.steam_id) + ')">ban player</button></div>' +
+    '<div class="actions"><input id="note-' + esc(d.id) + '" placeholder="note for yourself" size="60" value="' + esc(d.review_note || '') + '"><button onclick="saveNote(' + js(d.id) + ')">Save note</button></div></div>' +
+    '<div><b>Per layer</b> <span class="dim">time on the layer next to the median of the other players on it (how many); red: under a quarter of it</span>' +
+    '<table class="layers"><thead><tr><th>Layer</th><th>Time</th><th>Others</th><th>Hits</th><th>Damage</th><th>Bones</th><th>Sleeps</th><th>Meals</th><th>Drinks</th></tr></thead><tbody>' + layers + '</tbody></table></div></div>';
+}
+async function setReview(id, status) {
+  const box = $('video-' + id), note = $('note-' + id);
+  await call('POST', '/runs/' + id + '/review', { status, videoUrl: box ? box.value.trim() : undefined, note: note ? note.value : undefined });
+  msg('run ' + id.slice(0, 8) + ': ' + (STATUS_TEXT[status] || 'cleared'));
+  reviews();
+}
+async function saveNote(id) {
+  const r = data.review.find((x) => x.id === id);
+  await call('POST', '/runs/' + id + '/review', { status: r ? r.review : null, note: $('note-' + id).value });
+  msg('note saved');
+}
 // Two clicks: the first arms the button, the second bans.
 async function ban(btn, steamId) {
   if (btn.dataset.armed !== '1') { btn.dataset.armed = '1'; btn.textContent = 'confirm ban'; return; }

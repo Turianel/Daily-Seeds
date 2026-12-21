@@ -34,6 +34,33 @@ namespace DailySeeds.Core
         public string FluidHash;
         /// <summary>"stage:blocksHash" after every generation sub-coroutine, in order.</summary>
         public List<string> Stages = new List<string>();
+        /// <summary>The run's vitals counters when this layer was reached (cumulative; the server takes differences).</summary>
+        public VitalsTotals Vitals;
+        /// <summary>The player came down to this layer in a drill pod: the layer above may have been left in seconds.</summary>
+        public bool ArrivedByPod;
+    }
+
+    /// <summary>
+    /// What happened to the character, counted from the start of the run (VitalsTracker). Data for review: a real run
+    /// takes damage and has to eat, drink and sleep; compared with other players on the same layers.
+    /// </summary>
+    public sealed class VitalsTotals
+    {
+        /// <summary>Times the limbs lost health (a burst of damage counts once).</summary>
+        public int Hits;
+        /// <summary>Limb health lost in total (skin + muscle, all limbs).</summary>
+        public float Damage;
+        public int BonesBroken;
+        public int LimbsLost;
+        public int Sleeps;
+        public float SleepGameSeconds;
+        /// <summary>Times hunger rose (eating several things in a row counts once).</summary>
+        public int Meals;
+        public float FoodEaten;
+        public int Drinks;
+        public float WaterDrunk;
+
+        public VitalsTotals Copy() => (VitalsTotals)MemberwiseClone();
     }
 
     public sealed class PluginEntry
@@ -131,6 +158,7 @@ namespace DailySeeds.Core
         public int Suspends;
         public List<ResumeEntry> Resumes = new List<ResumeEntry>();
         public List<LayerEntry> Layers = new List<LayerEntry>();
+        public VitalsTotals Vitals = new VitalsTotals();
         /// <summary>Inventory right after the first layer finished generating.</summary>
         public LoadoutSnapshot StartLoadout;
         /// <summary>Inventory after the grace period, catching loadout mods that hand out items later.</summary>

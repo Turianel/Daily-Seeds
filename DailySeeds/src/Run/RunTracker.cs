@@ -22,6 +22,9 @@ namespace DailySeeds.Run
         {
             RunClock.Tick();
             if (!RunContext.Active) return;
+            if (RunContext.InWorld)
+                VitalsTracker.Tick(PlayerCamera.main != null ? PlayerCamera.main.body : null,
+                    WorldGeneration.world == null || WorldGeneration.world.generatingWorld);
             _pollTimer -= Time.unscaledDeltaTime;
             if (_pollTimer > 0f) return;
             _pollTimer = 1f;
